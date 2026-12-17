@@ -16,6 +16,10 @@ fno-replay replays trading days minute by minute and calls a Rust strategy after
 - Options held to expiry are not settled (no STT on exercise), and positions still open at the end carry no exit charges. Mention this if the strategy holds to the close without selling.
 - It can also run one strategy over **many days** (a folder with one CSV per day) with locked test days, attempt counting and a luck check. See "Many days" below. One good day proves nothing about a strategy: if the user is pleased with a single-day result, say so plainly and offer a many-day run.
 
+## If the fno-replay MCP tools are connected
+
+If the tools `check_data`, `run_day` and `run_days` from the `fno-replay` MCP server are available, and the user's rule fits their menu (level cross, opening range breakout, or a fixed time; with quantity, stop-loss, target, exit time, strike choice and trades per day), use them instead of writing Rust: call `check_data` first, say the rule back in plain words, then run it. The same honesty rules apply. If the rule does not fit the menu, say so and write it in Rust as below.
+
 ## Steps
 
 ### 1. Check the setup

@@ -23,7 +23,7 @@ It plays each day back minute by minute, follows your rule exactly, and tells yo
 - It does not include market data. You bring your own.
 - It does not give advice. Past results do not promise future profits.
 
-> **Status: early version (0.4).** It works, but things may still change. The charge rates are checked against NSE's official circulars but not yet against a real broker contract note, so treat charges as close estimates.
+> **Status: early version.** It works, but things may still change. The charge rates are checked against NSE's official circulars but not yet against a real broker contract note, so treat charges as close estimates.
 
 ## Contents
 
@@ -32,7 +32,7 @@ It plays each day back minute by minute, follows your rule exactly, and tells yo
 - [Part 3: Change the trading rule](#part-3-change-the-trading-rule)
 - [Part 4: Use your own market data](#part-4-use-your-own-market-data)
 - [Part 5: Test on many days (the honest way)](#part-5-test-on-many-days-the-honest-way)
-- [Part 6: Let Claude write the rule for you](#part-6-let-claude-write-the-rule-for-you)
+- [Part 6: Let Claude do it for you](#part-6-let-claude-do-it-for-you)
 - [If something goes wrong](#if-something-goes-wrong)
 - [Words used here](#words-used-here)
 - [How prices and charges are worked out](#how-prices-and-charges-are-worked-out)
@@ -351,16 +351,77 @@ Compare the test days with the practice days. If the rule did much worse on the 
 
 ---
 
-## Part 6: Let Claude write the rule for you
+## Part 6: Let Claude do it for you
 
-If you have [Claude Code](https://claude.com/claude-code) (it needs a paid Claude plan), you don't need to edit any files. This project includes instructions that teach Claude how to use it.
+There are two ways to let Claude run fno-replay for you. You can use either or both.
+
+### Way A: Connect Claude to fno-replay (no code at all)
+
+fno-replay comes with a small helper program, an **MCP server**, that lets Claude run tests for you. You describe your idea in plain English; Claude picks the settings, runs the test on your own data and explains the result. It works with **Claude Code** and the **Claude desktop app**.
+
+Claude can use three ready-made kinds of rule:
+
+- **Level cross:** buy when NIFTY goes above (or below) a level, for example 26,000.
+- **Opening range breakout:** watch the first minutes of the day (15 by default), then buy a call when NIFTY goes above that range's high, or a put when it goes below its low.
+- **Time:** buy at a set time, for example 10:00. It can buy a call and a put together.
+
+Each one can have a quantity, a stop-loss, a target, a time to sell everything (for example 15:00), a fixed strike or the one nearest to NIFTY, and a number of trades per day. Anything held at 15:30 is sold. If your idea doesn't fit these, Claude should tell you; then use Way B.
+
+**Step 14: Install the helper program.** Do Part 1 first. Then, in the terminal, inside the fno-replay folder (Step 4), paste:
+
+```bash
+cargo install --locked --path crates/fno-replay-mcp
+```
+
+This takes a few minutes the first time.
+
+**Step 15: Connect it to Claude.** The helper may only read the folder you give it, so give it the folder with your data.
+
+- **Claude Code:** in the terminal, type this, then a **space**, then drag your data folder onto the terminal window, then press **Enter**:
+
+  ```bash
+  claude mcp add --scope user fno-replay -- fno-replay-mcp
+  ```
+
+- **Claude desktop app:**
+  1. Find where the helper was installed. On a Mac, paste `which fno-replay-mcp` into the terminal. On Windows, paste `where.exe fno-replay-mcp`. Copy the line it prints.
+  2. In the Claude desktop app, open **Settings**, then **Developer**, then **Edit Config**. This opens a file called `claude_desktop_config.json`.
+  3. Put this in the file, replacing the two example paths with the line you copied and the location of your data folder, and save it:
+
+     ```json
+     {
+       "mcpServers": {
+         "fno-replay": {
+           "command": "/Users/you/.cargo/bin/fno-replay-mcp",
+           "args": ["/Users/you/Documents/my-days"]
+         }
+       }
+     }
+     ```
+
+     On Windows, the paths look like `C:\\Users\\you\\.cargo\\bin\\fno-replay-mcp.exe`, with every `\` written twice.
+  4. Quit the Claude desktop app completely and open it again.
+
+**Step 16: Ask Claude.** For example:
+
+> Check my data folder, then test this on all my days: after the first 15 minutes, buy the call nearest to NIFTY when NIFTY goes above the opening high. 75 units, 20% stop-loss, 30% target.
+
+Claude checks the data, says the rule back to you in plain words, runs it and explains the result, including the attempt number and the luck check. It will not unlock your test days unless you tell it the rule is finished.
+
+### Way B: Let Claude write the code (any rule)
+
+If you have [Claude Code](https://claude.com/claude-code), it can also write a new rule as code, so you are not limited to the three kinds above. This project includes instructions that teach Claude how.
 
 1. Open the `fno-replay-main` folder in Claude Code.
 2. Describe your rule in plain English, for example:
 
    > Buy the 26000 call when NIFTY crosses above 26,000, with a 20% stop-loss and a 30% target. What would it have made on the sample day?
 
-Claude writes the rule, runs it and explains each trade, the charges and the profit or loss, including the attempt count and luck check when you test many days. Your data stays on your computer, but anything Claude reads is sent to Claude, so check your data licence first.
+Claude writes the rule, runs it and explains each trade, the charges and the profit or loss.
+
+**About your data:** with either way, your data files stay on your computer, but what Claude reads (results, and for Way B anything it opens) is sent to Claude. The helper in Way A sends only results and summaries, never your raw price rows. Check your data licence first.
+
+Claude Code and the desktop app need a paid Claude plan.
 
 ---
 
@@ -375,6 +436,8 @@ Claude writes the rule, runs it and explains each trade, the charges and the pro
 - **`Could not load ...`** followed by a list: your data file has mistakes. Each line of the list says which line of the file is wrong and why.
 - **`the test days would leave no practice days`:** your folder has only one day. Add more days (see Step 11).
 - **`Charges: not included`:** your data is from before 1 April 2023. fno-replay has no charge rates for those dates, so it shows the result **before charges** instead of guessing.
+- **Claude doesn't show the fno-replay tools:** in Claude Code, run `claude mcp list` and check that `fno-replay` is there. In the desktop app, check the paths in `claude_desktop_config.json`, then quit and reopen the app.
+- **`is outside the folders this server may read`:** the helper may only read the folder you gave it in Step 15. Connect it again with the right folder.
 - **The first run is slow:** that is normal. Rust builds everything once; later runs are fast.
 
 ---
@@ -450,6 +513,8 @@ Copy [`strategy_template.rs`](crates/fno-replay/examples/strategy_template.rs) i
 
 **JSON output** for other programs and AI tools: `cargo run --example breakout -- --json`, `cargo run --example many_days -- --json`, or `result.to_json()` / `report.to_json()` in code. Money values are exact strings in rupees.
 
+**MCP server:** [`crates/fno-replay-mcp`](crates/fno-replay-mcp) is a stdio MCP server built on the official Rust SDK ([`rmcp`](https://crates.io/crates/rmcp)). Tools: `check_data`, `run_day` and `run_days`. Rules come from a fixed menu ([`rules.rs`](crates/fno-replay-mcp/src/rules.rs)), not a strategy language. The server reads only inside the folders it is started with (default: the current folder), writes only `.fno-replay/attempts.txt` inside a data folder passed to `run_days`, and returns results and summaries, never raw price rows. Run `fno-replay-mcp --help`.
+
 **Your own charge rates:**
 
 ```rust
@@ -523,7 +588,11 @@ Options: `.config(replay_config)`, `.holdout(Holdout::LastPercent(20))` (also `L
 - [x] A luck check that allows for the number of attempts
 - [ ] Contract details by date (lot sizes, expiries, holidays)
 
-**Next: an MCP server**, so AI tools such as Claude can run strategies through the engine directly.
+**Phase 5: MCP server**
+- [x] Local MCP server for Claude Code, the Claude desktop app and other MCP clients
+- [x] Tools to check data, run one day and run many days
+- [x] Built-in rules: level cross, opening range breakout and time entry, with stop-loss, target, exit time and strike choice
+- [x] Reads only the folders it is given; returns results, never raw price rows
 
 **Out of scope for v1:** option selling and margin (SPAN), live data, broker connectivity, a strategy language, any UI.
 
