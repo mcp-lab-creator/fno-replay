@@ -4,9 +4,10 @@
 //! session minute by minute. The strategy only ever sees bars that have
 //! already closed.
 //!
-//! **Status: pre-alpha, Phase 1.** Data loading, validation, replay and the
-//! strategy interface work. Orders are recorded but not yet filled; fills,
-//! charges and the virtual account come in later phases.
+//! **Status: pre-alpha, Phase 2.** Data loading, validation, replay, the
+//! strategy interface, fills (with stop-loss and target), positions, cash and
+//! P&L work. **Charges are not included yet** (Phase 3): all P&L is before
+//! brokerage, STT and other costs. See [`book`] for every fill rule.
 //!
 //! # Example
 //!
@@ -50,6 +51,9 @@
 //! // The 09:16 bar closes at 09:17, so that is when the strategy sees the cross.
 //! assert_eq!(result.orders.len(), 1);
 //! assert_eq!(result.orders[0].submitted_at.to_string(), "2025-11-24 09:17:00");
+//! // It would fill at the open of the option's next bar, but this data has no
+//! // later bar, so it is cancelled rather than filled at an old price.
+//! assert!(result.fills.is_empty());
 //! # Ok::<(), fno_replay::LoadError>(())
 //! ```
 //!
@@ -66,19 +70,24 @@
 #![warn(missing_docs)]
 
 mod bar;
+pub mod book;
 mod data;
 mod fingerprint;
 mod instrument;
 mod price;
 mod replay;
+mod report;
 mod strategy;
 mod time;
 
 pub use bar::{Bar, SessionConfig};
+pub use book::{Fill, FillReason, Position, ReplayConfig};
 pub use data::{Issue, IssueKind, LoadError, SessionData, SessionLoader, Severity};
 pub use fingerprint::Fingerprint;
 pub use instrument::{Instrument, InstrumentId, OptionKind};
 pub use price::{ParsePriceError, Price};
-pub use replay::{Context, Replay, ReplayResult, StepInfo};
-pub use strategy::{Order, OrderError, OrderId, OrderRequest, Side, Strategy};
+pub use replay::{Context, PositionReport, Replay, ReplayResult, StepInfo, Summary};
+pub use strategy::{
+    CancelReason, ExitLevel, Order, OrderError, OrderId, OrderRequest, OrderStatus, Side, Strategy,
+};
 pub use time::{Date, TimeOfDay, Timestamp};

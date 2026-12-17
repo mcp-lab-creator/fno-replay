@@ -30,6 +30,33 @@ impl Observer {
             seen.push_str(&format!("{} {}; ", ctx.instrument(b.instrument), b.close));
         }
         seen.push(']');
+        // The account is part of what the strategy can see: fills, cash,
+        // positions and order statuses must not depend on the future either.
+        seen.push_str(&format!(
+            " cash={} equity={} fills=[",
+            ctx.cash(),
+            ctx.equity()
+        ));
+        for f in ctx.fills() {
+            seen.push_str(&format!(
+                "#{} {} {} {} @{} {}; ",
+                f.order.0,
+                f.time,
+                f.side,
+                f.quantity,
+                f.price,
+                f.reason.code()
+            ));
+        }
+        seen.push_str("] positions=[");
+        for p in ctx.positions() {
+            seen.push_str(&format!("{} {} {}; ", p.instrument, p.quantity, p.cost));
+        }
+        seen.push_str("] orders=[");
+        for o in ctx.orders() {
+            seen.push_str(&format!("#{} {:?}; ", o.id.0, o.status));
+        }
+        seen.push(']');
         self.log.push((ctx.now(), seen));
     }
 }
@@ -47,7 +74,8 @@ impl Strategy for Observer {
             .is_some_and(|b| b.close.paise() % 7 == 0);
         if trade {
             let call = ctx.instruments().find(|i| i.is_option()).cloned().unwrap();
-            ctx.submit(OrderRequest::buy(call, 75)).unwrap();
+            ctx.submit(OrderRequest::buy(call, 75).stop_loss_pct(5).target_pct(5))
+                .unwrap();
         }
     }
 

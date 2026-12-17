@@ -3,11 +3,12 @@
 mod common;
 
 use fno_replay::{
-    Context, Instrument, OrderError, OrderRequest, Replay, ReplayResult, SessionConfig,
-    SessionLoader, Strategy,
+    Context, Instrument, OrderError, OrderRequest, OrderStatus, Replay, ReplayResult,
+    SessionConfig, SessionLoader, Side, Strategy,
 };
 
-/// Trades on crossings of a moving level, in and out, across all options.
+/// Trades on crossings of a moving level, in and out, across all options,
+/// with stop-loss/target exits on some entries.
 struct Swinger;
 
 impl Strategy for Swinger {
@@ -22,12 +23,32 @@ impl Strategy for Swinger {
             .cloned()
             .collect();
         if ctx.crossed_above(&nifty, prev) {
-            for o in &options {
-                ctx.submit(OrderRequest::buy(o.clone(), 75)).unwrap();
+            for (k, o) in options.iter().enumerate() {
+                if ctx.position(o).is_none() {
+                    let mut req = OrderRequest::buy(o.clone(), 75);
+                    if k % 2 == 0 {
+                        req = req.stop_loss_pct(10).target_pct(15);
+                    }
+                    ctx.submit(req).unwrap();
+                }
             }
         } else if ctx.crossed_below(&nifty, prev) {
             for o in &options {
-                ctx.submit(OrderRequest::sell(o.clone(), 75)).unwrap();
+                let held = ctx.position(o).map_or(0, |p| p.quantity);
+                let selling: u32 = ctx
+                    .orders()
+                    .iter()
+                    .filter(|x| {
+                        x.instrument == *o
+                            && x.side == Side::Sell
+                            && x.status == OrderStatus::Pending
+                    })
+                    .map(|x| x.quantity)
+                    .sum();
+                if held > selling {
+                    ctx.submit(OrderRequest::sell(o.clone(), held - selling))
+                        .unwrap();
+                }
             }
         }
     }
@@ -39,6 +60,14 @@ impl Strategy for Swinger {
             ctx.submit(OrderRequest::buy(nifty, 1)),
             Err(OrderError::NotTradable)
         );
+        // Square off everything at the close.
+        let held: Vec<(Instrument, u32)> = ctx
+            .positions()
+            .map(|p| (p.instrument.clone(), p.quantity))
+            .collect();
+        for (inst, qty) in held {
+            let _ = ctx.submit(OrderRequest::sell(inst, qty));
+        }
     }
 }
 
@@ -78,6 +107,8 @@ fn row_order_and_file_split_do_not_matter() {
         let (a, b) = shuffled.split_at(mid);
         let result = run_csvs(&[common::to_csv(b), common::to_csv(a)]);
         assert_eq!(result.orders, baseline.orders, "shuffle seed {seed}");
+        assert_eq!(result.fills, baseline.fills, "shuffle seed {seed}");
+        assert_eq!(result.to_json(), baseline.to_json(), "shuffle seed {seed}");
         assert_eq!(
             result.fingerprint(),
             baseline.fingerprint(),
@@ -100,5 +131,5 @@ fn fingerprint_is_pinned() {
     let data = common::session(9);
     assert_eq!(data.fingerprint().to_string(), "7b6503f42920ea1d");
     let result = run_csvs(&[common::to_csv(&common::session_rows(9, None))]);
-    assert_eq!(result.fingerprint().to_string(), "923dddcbec283ef0");
+    assert_eq!(result.fingerprint().to_string(), "b3bb87baf32ccb97");
 }
