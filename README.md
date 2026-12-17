@@ -6,7 +6,7 @@ You give it past market data, your strategy (written in Rust) and starting capit
 
 This is an **engine**, not an app. There is no UI. Other programs build on it.
 
-> **Status: pre-alpha.** Phases 1–3 work: loading, validation, replay, the strategy interface, fills (with stop-loss and target), positions, profit/loss and charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) using the rates for each date. The charge rates **have not yet been checked against a real contract note**, so treat them as close estimates for now. APIs will change.
+> **Status: pre-alpha.** Phases 1–3 work: loading, validation, replay, the strategy interface, fills (with stop-loss and target), positions, profit/loss and charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) using the rates for each date. The current charge rates are checked against NSE's circulars but **not yet against a real contract note**, so treat them as close estimates for now. APIs will change.
 
 ## Getting started (step by step)
 
@@ -53,11 +53,11 @@ The first run takes a minute while Rust builds everything. At the end you should
 15:30:00  sold 75 x NIFTY 2025-11-25 26000 CE at 108.20 (filled at the option's last price of the day)
 
 Profit/loss before charges: -885.00
-Charges:                    62.57 (brokerage 40.00, exchange 6.00, SEBI 0.02, STT 8.00, stamp 0.27, GST 8.28)
-Profit/loss after charges:  -947.57
-Account: 100000.00 -> 99052.43
+Charges:                    62.67 (brokerage 40.00, exchange 6.08, SEBI 0.02, STT 8.00, stamp 0.27, GST 8.30)
+Profit/loss after charges:  -947.67
+Account: 100000.00 -> 99052.33
 Largest fall from a high:  3195.00
-Fingerprint: 20fc420d92cc5a07
+Fingerprint: 8a6293d31ebb8fc1
 ```
 
 What this means:
@@ -67,7 +67,7 @@ What this means:
 - The order filled at **120.00**, the opening price of the next minute. It never fills at a price the strategy could not have got.
 - The option never fell 20% (to 96.00) or rose 30% (to 156.10), so neither the stop-loss nor the target was hit. It was sold at the day's last price, 108.20.
 - (108.20 − 120.00) × 75 = **−885.00** before charges.
-- Charges for the two trades come to **62.57**, so you would really have lost **947.57**. The biggest parts are brokerage (₹20 per order), STT (the tax on selling) and GST. See [Charges](#charges) below.
+- Charges for the two trades come to **62.67**, so you would really have lost **947.67**. The biggest parts are brokerage (₹20 per order), STT (the tax on selling) and GST. See [Charges](#charges) below.
 - "Largest fall from a high" is the biggest drop in the account's value during the day.
 - The fingerprint is a short code for the whole result. The same data always gives the same fingerprint, on any computer.
 
@@ -193,15 +193,15 @@ cargo run --example my_strategy
 09:21:00  BUY 75 x NIFTY 2025-11-25 26000 CE at 120.00  (market order filled at the open of the next bar)
 15:30:00  SELL 75 x NIFTY 2025-11-25 26000 CE at 108.20  (filled at the option's last price of the day)
 Profit/loss before charges: -885.00
-Charges: 62.57 (brokerage 40.00, exchange 6.00, SEBI 0.02, STT 8.00, stamp 0.27, GST 8.28)
-Profit/loss after charges: -947.57
+Charges: 62.67 (brokerage 40.00, exchange 6.08, SEBI 0.02, STT 8.00, stamp 0.27, GST 8.30)
+Profit/loss after charges: -947.67
 ```
 
 **5. Now change the rule and run it again.** Some easy changes to try:
 
 - Change `26_000` in PART 1 to another level, like `26_020`.
 - Change `75` to buy a different quantity.
-- Change `target_pct(30)` to `target_pct(10)`. The price reaches 132.00 at 09:25, so it sells there: 900.00 profit before charges, 834.69 after.
+- Change `target_pct(30)` to `target_pct(10)`. The price reaches 132.00 at 09:25, so it sells there: 900.00 profit before charges, 834.58 after.
 - Delete the `.stop_loss_pct(20)` and `.target_pct(30)` lines to buy without them.
 - Change `crossed_above` to `crossed_below` to buy when NIFTY falls below the level.
 - Change `OptionKind::Call` in PART 3 to `OptionKind::Put` to use a put option. Your data file must contain that option; if it doesn't, you'll see `order refused: no closed bar for this instrument yet`. The sample file only has the call.
@@ -279,14 +279,14 @@ Every trade pays these, worked out on the premium (price × quantity):
 
 - **Brokerage:** ₹20 per executed order. Change it if your broker charges differently.
 - **STT** (securities transaction tax): on sells only. 0.1% of the premium until 31 March 2026, 0.15% from 1 April 2026.
-- **Exchange transaction charge:** on buys and sells. 0.03503% from 1 October 2024, 0.03553% from 1 March 2026.
+- **Exchange transaction charge:** on buys and sells. 0.03553% (₹3,553 per crore) since 1 October 2024, including NSE's investor-protection (IPFT) contribution.
 - **SEBI fee:** ₹10 per crore, on buys and sells.
 - **Stamp duty:** 0.003%, on buys only.
 - **GST:** 18% of brokerage + exchange charge + SEBI fee.
 
 The engine picks the rates that applied on the date of your data, back to 1 April 2023. For older dates it says charges are not included rather than guess. STT is rounded to the nearest rupee for the whole day, as on a contract note. Everything else is rounded to the nearest paisa. Options held to expiry are not settled, so STT on exercise isn't charged.
 
-**These rates have not yet been checked against a real contract note.** If your broker's figures are different, you can use your own:
+**Where the rates come from:** the current exchange charge and STT are checked against NSE's own circulars (NSE/FA/73061 and NSE/FATAX/73524). Before October 2024, NSE charged brokers by volume slab, so for those dates the engine uses the rate brokers commonly passed on. **The rates have not yet been checked against a real contract note.** If your broker's figures are different, you can use your own:
 
 ```rust
 use fno_replay::{ChargeModel, ChargeRates, Date, Price, ReplayConfig};

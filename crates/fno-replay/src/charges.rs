@@ -7,7 +7,7 @@
 //! | Charge | On | Side |
 //! |---|---|---|
 //! | Brokerage | flat per executed order (default ₹20) | both |
-//! | Exchange transaction charge | premium turnover | both |
+//! | Exchange charge (transaction charge + NSE IPFT contribution) | premium turnover | both |
 //! | SEBI turnover fee | premium turnover (₹10 per crore) | both |
 //! | STT (securities transaction tax) | premium turnover | sell only |
 //! | Stamp duty | premium turnover (0.003%) | buy only |
@@ -17,24 +17,33 @@
 //!
 //! # Rates by date (NSE index options)
 //!
-//! | From | Exchange charge | STT on sell |
+//! | From | Exchange charge (incl. IPFT) | STT on sell |
 //! |---|---|---|
-//! | 2023-04-01 | 0.05% | 0.0625% |
-//! | 2024-04-01 | 0.0495% | 0.0625% |
-//! | 2024-10-01 | 0.03503% | 0.1% |
-//! | 2026-03-01 | 0.03553% | 0.1% |
-//! | 2026-04-01 | 0.03553% | 0.15% |
+//! | 2023-04-01 | 0.0505% (0.05% + IPFT ₹50/crore) | 0.0625% |
+//! | 2024-04-01 | 0.05% (0.0495% + IPFT ₹50/crore) | 0.0625% |
+//! | 2024-10-01 | 0.03553% (₹3,553/crore) | 0.1% |
+//! | 2026-04-01 | 0.03553% (₹3,553/crore) | 0.15% |
 //!
 //! SEBI fee ₹10/crore, stamp duty 0.003% and GST 18% are the same throughout.
-//! NSE's Investor Protection Fund (IPFT) contribution is treated as part of
-//! the exchange charge. Sessions before 2023-04-01 have no rate table:
-//! the replay then reports `charges_included: false` rather than guess.
+//! Sessions before 2023-04-01 have no rate table: the replay then reports
+//! `charges_included: false` rather than guess.
 //!
-//! **Sources and status.** Rates were collected on 2026-12-17 from broker
-//! and exchange notices (NSE circulars on transaction charges, Finance Acts
-//! 2023, 2024 and 2026, and published broker charge lists). They have **not
-//! yet been checked against a real contract note**. If your broker's
-//! figures differ, pass your own with [`ChargeModel::Custom`].
+//! **Sources and status** (checked 2026-12-17):
+//!
+//! * **From 2024-10-01, exchange charge: from NSE.** Circular NSE/FA/73061
+//!   (27 Feb 2026) shows equity options at ₹3,503 transaction charge + ₹50
+//!   IPFT = ₹3,553 per crore each side since NSE/FA/64323 (Oct 2024), and
+//!   ₹3,552.99 + ₹0.01 = the same ₹3,553 from 1 March 2026.
+//! * **STT: from NSE.** Circular NSE/FATAX/73524 (31 Mar 2026): option sales
+//!   0.15% from 1 April 2026, 0.10% up to 31 March 2026.
+//! * **Before 2024-10-01, exchange charge: typical broker rate.** NSE then
+//!   charged brokers by monthly volume slab (NSE/FA/56129, 24 Mar 2023:
+//!   ₹50 per lakh in the first slab, IPFT raised to ₹50 per crore from
+//!   1 April 2023), so what clients paid depended on the broker. The table
+//!   uses the first-slab rate brokers commonly passed on (0.05%, then
+//!   0.0495% from April 2024) plus IPFT.
+//! * **Not yet checked against a real contract note.** If your broker's
+//!   figures differ, pass your own with [`ChargeModel::Custom`].
 //!
 //! # Rounding
 //!
@@ -69,7 +78,8 @@ const PPB: i128 = 1_000_000_000;
 pub struct ChargeRates {
     /// The first trading date these rates apply to.
     pub effective_from: Date,
-    /// Exchange transaction charge, both sides. 0.03553% = `355_300`.
+    /// Exchange transaction charge including NSE's IPFT contribution, both
+    /// sides. 0.03553% = `355_300`.
     pub exchange_ppb: u64,
     /// SEBI turnover fee, both sides. ₹10 per crore = `1_000`.
     pub sebi_ppb: u64,
@@ -86,11 +96,10 @@ impl ChargeRates {
     /// before 2023-04-01, which this table does not cover.
     pub fn nse_index_options(date: Date) -> Option<ChargeRates> {
         // (from, exchange charge, STT on sell), newest last.
-        const TABLE: [((i32, u32, u32), u64, u64); 5] = [
-            ((2023, 4, 1), 500_000, 625_000),
-            ((2024, 4, 1), 495_000, 625_000),
-            ((2024, 10, 1), 350_300, 1_000_000),
-            ((2026, 3, 1), 355_300, 1_000_000),
+        const TABLE: [((i32, u32, u32), u64, u64); 4] = [
+            ((2023, 4, 1), 505_000, 625_000),
+            ((2024, 4, 1), 500_000, 625_000),
+            ((2024, 10, 1), 355_300, 1_000_000),
             ((2026, 4, 1), 355_300, 1_500_000),
         ];
         TABLE
@@ -161,7 +170,7 @@ impl ChargeModel {
 pub struct Charges {
     /// Broker's fee.
     pub brokerage: Price,
-    /// Exchange transaction charge (including IPFT).
+    /// Exchange transaction charge, including NSE's IPFT contribution.
     pub exchange: Price,
     /// SEBI turnover fee.
     pub sebi: Price,
@@ -288,12 +297,13 @@ mod tests {
     fn rates_follow_the_date() {
         assert_eq!(ChargeRates::nse_index_options(d(2023, 3, 31)), None);
         let r = |date| ChargeRates::nse_index_options(date).unwrap();
-        assert_eq!(r(d(2023, 4, 1)).exchange_ppb, 500_000);
+        assert_eq!(r(d(2023, 4, 1)).exchange_ppb, 505_000);
         assert_eq!(r(d(2024, 3, 31)).stt_sell_ppb, 625_000);
-        assert_eq!(r(d(2024, 4, 1)).exchange_ppb, 495_000);
+        assert_eq!(r(d(2024, 4, 1)).exchange_ppb, 500_000);
         assert_eq!(r(d(2024, 9, 30)).stt_sell_ppb, 625_000);
         assert_eq!(r(d(2024, 10, 1)).stt_sell_ppb, 1_000_000);
-        assert_eq!(r(d(2025, 11, 24)).exchange_ppb, 350_300);
+        assert_eq!(r(d(2024, 10, 1)).exchange_ppb, 355_300);
+        assert_eq!(r(d(2025, 11, 24)).exchange_ppb, 355_300);
         assert_eq!(r(d(2026, 3, 2)).exchange_ppb, 355_300);
         assert_eq!(r(d(2026, 3, 31)).stt_sell_ppb, 1_000_000);
         assert_eq!(r(d(2026, 4, 1)).stt_sell_ppb, 1_500_000);
@@ -309,12 +319,12 @@ mod tests {
         let c = m.total();
         // Turnover 17,115.00.
         assert_eq!(c.brokerage, Price::from_rupees(40));
-        assert_eq!(c.exchange, Price::from_paise(600)); // 17115 x 0.03503% = 5.9954
+        assert_eq!(c.exchange, Price::from_paise(608)); // 17115 x 0.03553% = 6.0810
         assert_eq!(c.sebi, Price::from_paise(2)); // 17115 x 0.0001% = 0.0171
         assert_eq!(c.stt, Price::from_rupees(8)); // 8115 x 0.1% = 8.115 -> 8
         assert_eq!(c.stamp, Price::from_paise(27)); // 9000 x 0.003% = 0.27
-        assert_eq!(c.gst, Price::from_paise(828)); // 18% of 46.02 = 8.2836
-        assert_eq!(c.total(), Price::from_paise(6257));
+        assert_eq!(c.gst, Price::from_paise(830)); // 18% of 46.10 = 8.298
+        assert_eq!(c.total(), Price::from_paise(6267));
     }
 
     #[test]

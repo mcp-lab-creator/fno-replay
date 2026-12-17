@@ -98,30 +98,30 @@ fn sample_day_matches_the_worked_example() {
         s.charges,
         Charges {
             brokerage: rs("40"),  // 2 orders x 20
-            exchange: rs("6.00"), // 17,115 x 0.03503% = 5.9954
+            exchange: rs("6.08"), // 17,115 x 0.03553% = 6.0810
             sebi: rs("0.02"),     // 17,115 x 0.0001% = 0.0171
             stt: rs("8"),         // 8,115 x 0.1% = 8.115, nearest rupee
             stamp: rs("0.27"),    // 9,000 x 0.003%
-            gst: rs("8.28"),      // 18% of (40 + 6.00 + 0.02) = 8.2836
+            gst: rs("8.30"),      // 18% of (40 + 6.08 + 0.02) = 8.298
         }
     );
-    assert_eq!(s.charges.total(), rs("62.57"));
+    assert_eq!(s.charges.total(), rs("62.67"));
     assert_eq!(s.gross_pnl, rs("-885"));
-    assert_eq!(s.net_pnl, rs("-947.57"));
-    assert_eq!(s.ending_cash, rs("99052.43"));
-    assert_eq!(s.ending_equity, rs("99052.43"));
+    assert_eq!(s.net_pnl, rs("-947.67"));
+    assert_eq!(s.ending_cash, rs("99052.33"));
+    assert_eq!(s.ending_equity, rs("99052.33"));
     assert!(s.charges_included);
 
     // Each fill's own share, rounded to paise (STT not rounded to the rupee).
-    // Buy: 20 + 3.15 + 0.01 + 0.27 stamp + GST 18% of 23.16 = 4.17 -> 27.60.
-    // Sell: 20 + 2.84 + 0.01 + 8.12 STT + GST 18% of 22.85 = 4.11 -> 35.08.
-    assert_eq!(r.fills[0].charges, rs("27.60"));
-    assert_eq!(r.fills[1].charges, rs("35.08"));
+    // Buy: 20 + 3.20 + 0.01 + 0.27 stamp + GST 18% of 23.21 = 4.18 -> 27.66.
+    // Sell: 20 + 2.88 + 0.01 + 8.12 STT + GST 18% of 22.89 = 4.12 -> 35.13.
+    assert_eq!(r.fills[0].charges, rs("27.66"));
+    assert_eq!(r.fills[1].charges, rs("35.13"));
 }
 
 #[test]
 fn rates_follow_the_session_date() {
-    // Same trade under the April 2026 rates: STT 0.15%, exchange 0.03553%.
+    // Same trade under the April 2026 rates: STT 0.15%.
     let r = round_trip(
         "2026-04-15",
         "2026-04-21",
@@ -228,17 +228,17 @@ fn charges_build_up_during_the_day_and_reduce_spendable_cash() {
     let r = Replay::new(data).run(&mut w);
     // Before the fill: nothing charged.
     assert_eq!(w.1[0], (rs("100000"), Price::ZERO, rs("100000")));
-    // After buying 75 @ 100: 20 + 2.63 + 0.01 + 0.23 stamp + GST 18% of 22.64 = 4.08 -> 26.95.
-    assert_eq!(w.1[1], (rs("92473.05"), rs("26.95"), rs("99973.05")));
+    // After buying 75 @ 100: 20 + 2.66 + 0.01 + 0.23 stamp + GST 18% of 22.67 = 4.08 -> 26.98.
+    assert_eq!(w.1[1], (rs("92473.02"), rs("26.98"), rs("99973.02")));
     // Held to the close, valued at 100: only the charges are lost.
-    assert_eq!(r.summary.net_pnl, rs("-26.95"));
-    assert_eq!(r.summary.ending_equity, rs("99973.05"));
+    assert_eq!(r.summary.net_pnl, rs("-26.98"));
+    assert_eq!(r.summary.ending_equity, rs("99973.02"));
 }
 
 #[test]
 fn a_buy_must_leave_room_for_charges_already_owed() {
-    // 7,526.95 is exactly enough for one buy of 75 @ 100 plus its charges
-    // (26.95), but those charges then leave too little for a second buy.
+    // 7,526.98 is exactly enough for one buy of 75 @ 100 plus its charges
+    // (26.98), but those charges then leave too little for a second buy.
     struct TwoBuys(Instrument);
     impl Strategy for TwoBuys {
         fn on_bar(&mut self, ctx: &mut Context<'_>) {
@@ -259,7 +259,7 @@ fn a_buy_must_leave_room_for_charges_already_owed() {
         .load()
         .unwrap();
     let config = ReplayConfig {
-        starting_cash: rs("7526.95"),
+        starting_cash: rs("7526.98"),
         ..ReplayConfig::default()
     };
     let r = Replay::with_config(data, config).run(&mut TwoBuys(option((2025, 11, 25))));
@@ -286,14 +286,14 @@ fn json_reports_rates_charges_and_net() {
     let v: serde_json::Value = serde_json::from_str(&r.to_json()).unwrap();
     assert_eq!(v["charge_rates"]["effective_from"], "2024-10-01");
     assert_eq!(v["charge_rates"]["stt_sell_pct"], "0.1");
-    assert_eq!(v["charge_rates"]["exchange_pct"], "0.03503");
+    assert_eq!(v["charge_rates"]["exchange_pct"], "0.03553");
     assert_eq!(v["charge_rates"]["brokerage_per_order"], "20.00");
     assert_eq!(v["summary"]["gross_pnl"], "-885.00");
-    assert_eq!(v["summary"]["charges"]["total"], "62.57");
+    assert_eq!(v["summary"]["charges"]["total"], "62.67");
     assert_eq!(v["summary"]["charges"]["stt"], "8.00");
-    assert_eq!(v["summary"]["net_pnl"], "-947.57");
+    assert_eq!(v["summary"]["net_pnl"], "-947.67");
     assert_eq!(v["summary"]["charges_included"], true);
-    assert_eq!(v["fills"][0]["charges"], "27.60");
+    assert_eq!(v["fills"][0]["charges"], "27.66");
 
     let off = ReplayConfig {
         charges: ChargeModel::None,

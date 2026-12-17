@@ -11,7 +11,7 @@ fno-replay replays one trading day minute by minute and calls a Rust strategy af
 
 - It **can** load and validate one day of CSV data, replay it without look-ahead, fill orders (next-minute open, stop-loss and target), track cash and positions, apply charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) using the rates for the data's date, and report profit/loss and the largest drawdown.
 - **Lead with profit/loss after charges** (`net_pnl`), and show before-charges (`gross_pnl`) and the charges next to it. On small option trades, charges often turn a small profit into a loss; point that out when it happens.
-- **The charge rates have not yet been checked against a real contract note.** Call them close estimates, not exact. If the user has their broker's contract note, suggest comparing, and use `ChargeModel::Custom` with their figures if they differ.
+- **The charge rates are checked against NSE circulars but not yet against a real contract note.** Call them close estimates, not exact; for dates before October 2024 they are a typical broker rate. If the user has their broker's contract note, suggest comparing, and use `ChargeModel::Custom` with their figures if they differ.
 - If `summary.charges_included` is `false` (data before 2023-04-01, or charges switched off), say plainly that the result is **before charges** and must not be called "net".
 - Options held to expiry are not settled (no STT on exercise), and positions still open at the end carry no exit charges. Mention this if the strategy holds to the close without selling.
 - It replays **one day**. One good day proves nothing about a strategy. If the user is pleased with a result, say so plainly.
@@ -108,7 +108,7 @@ Worked out on premium turnover (price × quantity) for the whole day, as on a co
 
 - Brokerage: flat per executed order, default ₹20. Every fill is one order, including stop-loss, target and end-of-day sells.
 - STT: sells only. 0.0625% from 2023-04-01, 0.1% from 2024-10-01, 0.15% from 2026-04-01. Rounded to the nearest rupee for the day.
-- Exchange charge: both sides. 0.05% from 2023-04-01, 0.0495% from 2024-04-01, 0.03503% from 2024-10-01, 0.03553% from 2026-03-01.
+- Exchange charge (including NSE's IPFT contribution): both sides. 0.03553% from 2024-10-01 (checked against NSE circulars). Before that NSE charged brokers by volume slab, so the table uses common broker rates: 0.0505% from 2023-04-01, 0.05% from 2024-04-01.
 - SEBI fee ₹10 per crore, both sides. Stamp duty 0.003%, buys only. GST 18% of brokerage + exchange + SEBI.
 - Everything except STT is rounded to the nearest paisa. Each fill also shows its own share (`fill.charges`); shares can differ from the day total by a few paise because of rounding.
 - Charges build up during the day, reduce the cash you can spend (`ctx.cash()`), and are taken from cash at the close.
