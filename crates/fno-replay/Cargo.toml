@@ -1,0 +1,17 @@
+[package]
+name = "fno-replay"
+description = "Deterministic historical replay engine for Indian index options"
+readme = "../../README.md"
+keywords = ["backtesting", "trading", "options", "simulation", "replay"]
+categories = ["finance", "simulation"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

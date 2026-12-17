@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+.DS_Store
+
+# Market data is licensed: never commit real data. Synthetic fixtures live in tests/fixtures/.
+/data/
+*.parquet
+!**/tests/fixtures/**
