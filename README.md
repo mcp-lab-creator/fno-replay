@@ -1,51 +1,127 @@
 # fno-replay
 
-A deterministic historical replay engine for Indian index options, written in Rust.
+**Test an options trading idea on past market days, and see what it would really have made after brokerage and taxes, before you risk real money.**
 
-You give it past market data, your strategy (written in Rust) and starting capital. It replays the trading day minute by minute, runs your strategy without letting it see the future, simulates fills under rules you can read, and tells you what you would really have kept after charges.
+You give it:
 
-This is an **engine**, not an app. There is no UI. Other programs build on it.
+1. past NIFTY market data (one file per trading day),
+2. your trading rule, for example "when NIFTY goes above 26,000, buy the 26000 call option".
 
-> **Status: pre-alpha.** Phases 1–4 work: loading, validation, replay, the strategy interface, fills (with stop-loss and target), positions, profit/loss, charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) using the rates for each date, and testing over many days with locked test days, attempt counting and a luck check. The current charge rates are checked against NSE's circulars but **not yet against a real contract note**, so treat them as close estimates for now. APIs will change.
+It plays each day back minute by minute, follows your rule exactly, and tells you every trade it made and the profit or loss after all charges.
 
-## Getting started (step by step)
+**What it does**
 
-### Step 1: Install Rust
+- Buys NIFTY call and put options by your rule, with an optional stop-loss and target.
+- Uses realistic, strict prices: never better than you could really have got.
+- Takes off brokerage, STT, exchange fees, SEBI fee, stamp duty and GST, using the rates that applied on that date.
+- Tests a rule over many days, and warns you when a good result could just be luck.
 
-Rust is the programming language this project is written in. Install it once.
+**What it does not do**
 
-- **Mac or Linux:** open the Terminal app and run:
+- It does not trade with real money or connect to your broker.
+- It does not sell (write) options.
+- It does not include market data. You bring your own.
+- It does not give advice. Past results do not promise future profits.
 
-  ```bash
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-  ```
+> **Status: early version (0.4).** It works, but things may still change. The charge rates are checked against NSE's official circulars but not yet against a real broker contract note, so treat charges as close estimates.
 
-- **Windows:** download and run the installer from [rustup.rs](https://rustup.rs).
+## Contents
 
-Then close the terminal, open a new one, and check that it worked:
+- [Part 1: Set up (once, about 15 minutes)](#part-1-set-up-once-about-15-minutes)
+- [Part 2: Run your first test](#part-2-run-your-first-test)
+- [Part 3: Change the trading rule](#part-3-change-the-trading-rule)
+- [Part 4: Use your own market data](#part-4-use-your-own-market-data)
+- [Part 5: Test on many days (the honest way)](#part-5-test-on-many-days-the-honest-way)
+- [Part 6: Let Claude write the rule for you](#part-6-let-claude-write-the-rule-for-you)
+- [If something goes wrong](#if-something-goes-wrong)
+- [Words used here](#words-used-here)
+- [How prices and charges are worked out](#how-prices-and-charges-are-worked-out)
+- [For programmers](#for-programmers)
+
+---
+
+## Part 1: Set up (once, about 15 minutes)
+
+You only do this part once. You do not need to know how to code.
+
+### Step 1: Open the terminal
+
+The **terminal** is a window where you type commands. You type (or paste) a command, press **Enter**, and wait for it to finish.
+
+- **Mac:** press **Cmd + Space**, type `Terminal`, press **Enter**.
+- **Windows:** click **Start**, type `PowerShell`, press **Enter**.
+
+In this guide, every grey box with a command in it is something to paste into the terminal, then press **Enter**.
+
+### Step 2: Install Rust
+
+fno-replay is written in a language called Rust. Installing it is free and safe.
+
+**On a Mac:**
+
+1. Paste this and press **Enter**:
+
+   ```bash
+   xcode-select --install
+   ```
+
+   A window may pop up. Click **Install** and wait until it finishes. If the terminal says the tools are "already installed", that is fine.
+
+2. Then paste this and press **Enter**:
+
+   ```bash
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   ```
+
+   When it asks a question, press **Enter** to pick the normal choice.
+
+**On Windows:**
+
+1. Go to [rustup.rs](https://rustup.rs) and download **rustup-init.exe**.
+2. Run it. If it offers to install Visual Studio, choose that option (type `1` and press **Enter**) and let it finish. This can take a while.
+3. When it asks how to install Rust, press **Enter** to pick the normal choice.
+
+**Check that it worked:** close the terminal, open a new one (Step 1), and paste:
 
 ```bash
 cargo --version
 ```
 
-If you see a version number, Rust is ready.
+If you see something like `cargo 1.85.0`, Rust is ready.
 
-### Step 2: Download this project
+### Step 3: Download fno-replay
 
-```bash
-git clone https://github.com/mcp-lab-creator/fno-replay
-cd fno-replay
-```
+1. Click this link: **[Download fno-replay (zip file)](https://github.com/mcp-lab-creator/fno-replay/archive/refs/heads/main.zip)**.
+2. Find the downloaded file and double-click it to unzip it. You get a folder called **`fno-replay-main`**.
+3. Move that folder somewhere easy to find, such as your **Documents** folder.
 
-You are now inside the `fno-replay` folder. **Type every command below from inside this folder.**
+### Step 4: Point the terminal at the folder
 
-### Step 3: Run the ready-made example
+The terminal has to be "inside" the fno-replay folder before you run anything.
+
+1. In the terminal, type `cd` followed by a **space**. Don't press Enter yet.
+2. Drag the **`fno-replay-main`** folder from Finder (Mac) or File Explorer (Windows) and drop it onto the terminal window. Its location appears after `cd `.
+3. Press **Enter**.
+
+To check, paste `ls` and press **Enter**. You should see names including `README.md`, `Cargo.toml` and `crates`.
+
+> **Remember:** every time you open a new terminal window, do Step 4 again.
+
+---
+
+## Part 2: Run your first test
+
+### Step 5: Run the ready-made example
+
+Paste this and press **Enter**:
 
 ```bash
 cargo run --example breakout
 ```
 
-The first run takes a minute while Rust builds everything. At the end you should see:
+The **first time** takes a few minutes, and you will see many lines starting with `Compiling`. That is normal. Later runs take a second.
+
+At the end you will see:
 
 ```text
 09:21:00  NIFTY bar 09:20:00 closed at 26004.00 (above 26000.00): buying 75 x NIFTY 2025-11-25 26000 CE with 20% stop-loss, 30% target
@@ -60,233 +136,321 @@ Largest fall from a high:  3195.00
 Fingerprint: 8a6293d31ebb8fc1
 ```
 
-What this means:
+### Step 6: Understand the result
 
-- The program replayed one full trading day (375 minutes) from a sample data file. The prices in it are made up.
-- At 09:20 NIFTY went above 26,000. The program saw this at 09:21, when that minute had finished, and placed a buy order.
-- The order filled at **120.00**, the opening price of the next minute. It never fills at a price the strategy could not have got.
-- The option never fell 20% (to 96.00) or rose 30% (to 156.10), so neither the stop-loss nor the target was hit. It was sold at the day's last price, 108.20.
-- (108.20 − 120.00) × 75 = **−885.00** before charges.
-- Charges for the two trades come to **62.67**, so you would really have lost **947.67**. The biggest parts are brokerage (₹20 per order), STT (the tax on selling) and GST. See [Charges](#charges) below.
-- "Largest fall from a high" is the biggest drop in the account's value during the day.
-- The fingerprint is a short code for the whole result. The same data always gives the same fingerprint, on any computer.
+This replayed one trading day from a sample file. **The prices in the sample are made up**, so it only shows how things work.
 
-To get the whole result as JSON (for other programs or AI tools), run `cargo run --example breakout -- --json`.
+- **The rule was:** when NIFTY goes above 26,000, buy 75 units of the 26000 call option, with a 20% stop-loss and a 30% target.
+- **At 09:20** NIFTY closed at 26,004, above 26,000. The program only knew this at 09:21, when that minute had ended, so it placed the order then.
+- **It bought at ₹120.00**, the price at the start of the next minute. It never uses a price you could not have got.
+- **The stop-loss** (sell if the price falls 20%, to ₹96.00) and **the target** (sell if it rises 30%, to ₹156.10) were never reached. So it sold at the end of the day at ₹108.20.
+- **Before charges:** (108.20 − 120.00) × 75 = **₹885 loss**.
+- **Charges** for the two trades were **₹62.67**: brokerage, taxes and fees. So you would really have lost **₹947.67**.
+- **Account:** you started with ₹1,00,000 and ended with ₹99,052.33.
+- **Largest fall from a high:** the biggest drop in your account's value at any point in the day.
+- **Fingerprint:** a short code for the whole result. The same data and the same rule always give the same code, on any computer. If someone else gets the same code, they got exactly the same result.
 
-## Write your own strategy
+---
 
-A **strategy** is your trading rules written as code. For example: "When NIFTY goes above 26,000, buy the 26000 call option."
+## Part 3: Change the trading rule
 
-There are two ways to do it. **Way 1 is the easiest.**
+You can change the rule by changing a few numbers in a ready-made file. No coding needed.
 
-### Way 1: Inside this project (easiest)
+### Step 7: Open the rule file
 
-**1. Make a new file in exactly this place:**
+1. Open the `fno-replay-main` folder, then **crates**, then **fno-replay**, then **examples**.
+2. Find the file **`strategy_template.rs`**.
+3. Open it in a plain text editor:
+   - **Mac:** right-click it, choose **Open With**, then **TextEdit**.
+   - **Windows:** right-click it, choose **Open with**, then **Notepad**.
 
-```text
-fno-replay/
-└── crates/
-    └── fno-replay/
-        └── examples/
-            ├── breakout.rs        <- the example you already ran
-            └── my_strategy.rs     <- make this new, empty file here
-```
+> **Mac tip:** in TextEdit, open the **Edit** menu, then **Substitutions**, and untick **Smart Quotes**. Otherwise TextEdit may change quote marks and break the file.
 
-So: open the `fno-replay` folder, then `crates`, then `fno-replay`, then `examples`. Make a new file there named `my_strategy.rs`.
+The file looks like a lot of code. You only need to change a few numbers. Use **Cmd + F** (Mac) or **Ctrl + F** (Windows) to find each line below.
 
-**2. Copy all of this code into `my_strategy.rs` and save it:**
+### Step 8: Change what you want
+
+Change only the part described. Leave everything else exactly as it is, including brackets, dots and semicolons.
+
+**The NIFTY level that triggers the buy.** Find this line:
 
 ```rust
-use fno_replay::{
-    Context, Date, Instrument, OptionKind, OrderRequest, Price, Replay, SessionConfig,
-    SessionLoader, Strategy,
-};
-
-// PART 1: Your trading rules.
-// Rule: when NIFTY goes above 26,000, buy 75 units of the 26000 call option. Only once.
-// Sell by itself if the price falls 20% (stop-loss) or rises 30% (target).
-// Sell whatever is still held at the end of the day.
-struct MyStrategy {
-    nifty: Instrument,  // what we watch
-    option: Instrument, // what we buy
-}
-
-impl Strategy for MyStrategy {
-    // This runs once every minute, right after that minute ends.
-    fn on_bar(&mut self, ctx: &mut Context<'_>) {
-        let nifty_crossed_26000 = ctx.crossed_above(&self.nifty, Price::from_rupees(26_000));
-        let no_orders_yet = ctx.orders().is_empty();
-
-        if nifty_crossed_26000 && no_orders_yet {
-            let order = OrderRequest::buy(self.option.clone(), 75)
-                .stop_loss_pct(20)
-                .target_pct(30);
-            if let Err(problem) = ctx.submit(order) {
-                println!("{}  order refused: {problem}", ctx.now());
-            }
-        }
-    }
-
-    // This runs once at 15:30, after the last minute.
-    fn on_session_end(&mut self, ctx: &mut Context<'_>) {
-        if let Some(units) = ctx.position(&self.option).map(|p| p.quantity) {
-            let _ = ctx.submit(OrderRequest::sell(self.option.clone(), units));
-        }
-    }
-}
-
-fn main() {
-    // PART 2: Load one day of market data from a CSV file.
-    let data_file = "crates/fno-replay/examples/data/synthetic-2025-11-24.csv";
-    let data = match SessionLoader::new(SessionConfig::default())
-        .csv_file(data_file)
-        .load()
-    {
-        Ok(data) => data,
-        Err(problems) => {
-            println!("Could not load {data_file}:\n{problems}");
-            return;
-        }
-    };
-
-    // PART 3: Tell the strategy which index and which option to use.
-    let expiry = Date::from_ymd(2025, 11, 25).unwrap();
-    let mut strategy = MyStrategy {
-        nifty: Instrument::index("NIFTY"),
-        option: Instrument::option(
-            "NIFTY",
-            expiry,
-            Price::from_rupees(26_000),
-            OptionKind::Call,
-        ),
-    };
-
-    // PART 4: Replay the whole day and show every trade, the charges and the profit or loss.
-    let result = Replay::new(data).run(&mut strategy);
-    for fill in &result.fills {
-        println!(
-            "{}  {} {} x {} at {}  ({})",
-            fill.time.time_of_day(),
-            fill.side,
-            fill.quantity,
-            fill.instrument,
-            fill.price,
-            fill.reason
-        );
-    }
-    let summary = &result.summary;
-    println!("Profit/loss before charges: {}", summary.gross_pnl);
-    println!("Charges: {}", summary.charges);
-    println!("Profit/loss after charges: {}", summary.net_pnl);
-}
+let nifty_crossed_26000 = ctx.crossed_above(&self.nifty, Price::from_rupees(26_000));
 ```
 
-**3. Run it** (from inside the `fno-replay` folder):
+Change `26_000` to your level, for example `26_050`. (The `_` is only there to make big numbers easier to read. `26050` works too. Never use commas.)
+
+**Buy when NIFTY goes below the level instead of above.** On the same line, change `crossed_above` to `crossed_below`.
+
+**How many units to buy.** Find `OrderRequest::buy(self.option.clone(), 75)` and change `75` to another number. (One NIFTY lot was 75 units in this sample.)
+
+**The stop-loss.** Find `.stop_loss_pct(20)` and change `20` to the percentage fall at which you want to sell. To have no stop-loss, delete that whole line.
+
+**The target.** Find `.target_pct(30)` and change `30` to the percentage rise at which you want to sell. To have no target, delete that whole line. For example, with `.target_pct(10)` the sample day sells at ₹132.00 at 09:25: ₹900 profit before charges, ₹834.58 after.
+
+**Which option to buy.** In the part marked `PART 3`, find:
+
+```rust
+let expiry = Date::from_ymd(2025, 11, 25).unwrap();
+```
+
+This is the expiry date: year, month, day. A few lines below, `Price::from_rupees(26_000)` is the **strike price**, and `OptionKind::Call` means a call option. Change `Call` to `Put` for a put option. The option you choose must be in your data file. (The sample file only has the 26000 call expiring on 25 November 2025.)
+
+**Your starting money and brokerage.** In the part marked `PART 4`, change `Price::from_rupees(100_000)` (your starting cash) and `brokerage_per_order: Price::from_rupees(20)` (what your broker charges per order).
+
+### Step 9: Save and run it
+
+Save the file (**Cmd + S** or **Ctrl + S**). Then, in the terminal, paste:
 
 ```bash
-cargo run --example my_strategy
+cargo run --example strategy_template
 ```
 
-**4. You should see:**
+With no changes, you see:
 
 ```text
-09:21:00  BUY 75 x NIFTY 2025-11-25 26000 CE at 120.00  (market order filled at the open of the next bar)
-15:30:00  SELL 75 x NIFTY 2025-11-25 26000 CE at 108.20  (filled at the option's last price of the day)
+Loaded 747 bars for 2 instrument(s) on 2025-11-24
+  warning: NIFTY 2025-11-25 26000 CE: 3 bar(s) missing, first at 2025-11-24 13:00:00; gaps are not filled
+2025-11-24 09:21:00  order #1 placed: buy 75 x NIFTY 2025-11-25 26000 CE
+
+Trades:
+  09:21:00  BUY 75 x NIFTY 2025-11-25 26000 CE at 120.00  (market order filled at the open of the next bar)
+  15:30:00  SELL 75 x NIFTY 2025-11-25 26000 CE at 108.20  (filled at the option's last price of the day)
+
 Profit/loss before charges: -885.00
+  realised (sold): -885.00   unrealised (still held): 0.00
 Charges: 62.67 (brokerage 40.00, exchange 6.08, SEBI 0.02, STT 8.00, stamp 0.27, GST 8.30)
 Profit/loss after charges: -947.67
+Account: 100000.00 -> 99052.33
+Largest fall from a high: 3195.00
+Fingerprint: 8a6293d31ebb8fc1
 ```
 
-**5. Now change the rule and run it again.** Some easy changes to try:
+The **warning** says the data file has a few missing minutes. The program never fills in missing prices by guessing; it just tells you.
 
-- Change `26_000` in PART 1 to another level, like `26_020`.
-- Change `75` to buy a different quantity.
-- Change `target_pct(30)` to `target_pct(10)`. The price reaches 132.00 at 09:25, so it sells there: 900.00 profit before charges, 834.58 after.
-- Delete the `.stop_loss_pct(20)` and `.target_pct(30)` lines to buy without them.
-- Change `crossed_above` to `crossed_below` to buy when NIFTY falls below the level.
-- Change `OptionKind::Call` in PART 3 to `OptionKind::Put` to use a put option. Your data file must contain that option; if it doesn't, you'll see `order refused: no closed bar for this instrument yet`. The sample file only has the call.
+Change one thing, save, run again, and compare. If you see a red **error** instead of a result, you probably deleted or added a character by mistake. Press **Cmd + Z** or **Ctrl + Z** in the editor to undo, save, and try again. The error message gives the line number where the problem is.
 
-After each change, save the file and run step 3 again.
+> **Careful:** changing numbers until one day looks good does **not** make a good rule. It only fits that one day. Part 5 shows how to test properly.
 
-### Way 2: In your own new project
+---
 
-Use this if you want your strategy in its own folder, outside this project.
+## Part 4: Use your own market data
 
-**1. Make a new Rust project and go into it:**
+### Where to get data
+
+fno-replay does not include real market data, because exchanges and data sellers license it. You need **1-minute NIFTY index and NIFTY options data** (open, high, low and close for every minute) from a data vendor. Check that your licence allows you to use it this way.
+
+### What the file must look like
+
+Each file holds **one trading day**. It is a CSV file (a simple spreadsheet saved as text). The first line names the columns:
+
+```text
+timestamp,underlying,expiry,strike,option_type,open,high,low,close,volume,oi
+2025-11-24 09:15:00,NIFTY,,,,25975.00,25982.35,25973.15,25980.00,,
+2025-11-24 09:15:00,NIFTY,2025-11-25,26000,CE,118.00,118.60,107.55,108.00,150000,4800000
+```
+
+- **timestamp:** date and the minute the price bar **starts**, in Indian time. `09:15:00` means the minute from 09:15 to 09:16.
+- **underlying:** `NIFTY`.
+- **NIFTY index rows** leave `expiry`, `strike` and `option_type` empty (that is why there are several commas in a row).
+- **Option rows** fill in the expiry date, the strike, and `CE` (call) or `PE` (put).
+- **open, high, low, close:** prices in rupees, like `118.05`.
+- **volume** and **oi** (open interest) can be left empty.
+
+You can open the file in Excel or Google Sheets to look at it. If you save it from Excel, choose **CSV** and check that dates still look like `2025-11-24 09:15:00` afterwards. Excel sometimes changes them.
+
+### Run your file
+
+In the terminal, type this, then a **space**, then drag your CSV file onto the terminal window, then press **Enter**:
 
 ```bash
-cargo new my-strategy
-cd my-strategy
+cargo run --example strategy_template --
 ```
 
-**2. Add this library to it:**
+Then set the expiry date, strike and Call/Put in `PART 3` of `strategy_template.rs` (Step 8) to an option that is in your file.
+
+**If your file has mistakes**, nothing runs. Instead you get a list of problems with line numbers, for example a price that is not a number or a time outside market hours. Fix those lines and run again.
+
+---
+
+## Part 5: Test on many days (the honest way)
+
+One good day proves nothing. If you keep changing a rule until one day looks good, you have only matched that day's random ups and downs. fno-replay can run the same rule over many days and keeps you honest in three ways.
+
+**1. Practice days and test days.** Your days are split by date. The older days (80% of them) are **practice days**: change your rule as often as you like and look at the results. The newest days (20%) are **test days**. They are locked: your rule is not even run on them. When your rule is finished, unlock them **once**. If the rule did well on practice days but badly on test days, it was only fitted to noise.
+
+**2. Counting attempts.** Each different version of your rule is noted in a small file. The result tells you which attempt you are on, for example "Attempt 7 of 7". Running the same rule again does not count again. A good result after 40 tries means much less than the same result on the first try.
+
+**3. A luck check.** It asks: "If every day's win or loss had been decided by a coin toss, how often would the total be at least this good?" That chance is multiplied by your number of attempts. At 5% or less, the result **passes**. Otherwise it **could easily be luck**. Passing is not proof of a good rule; it only means luck is not the easiest explanation. It needs at least 10 days.
+
+### Step 10: Try it on made-up days
 
 ```bash
-cargo add fno-replay --git https://github.com/mcp-lab-creator/fno-replay
+cargo run --example many_days
 ```
 
-**3. Get a data file.** Download the sample day and save it as `day.csv` in this folder:
+This runs a rule on 30 made-up days. The rule: after the first 15 minutes, if NIFTY goes above the highest price of those 15 minutes, buy 75 of the call option nearest to NIFTY, with a 20% stop-loss and a 30% target, and sell what is left at the end of the day. You will see:
+
+```text
+Practice days: 2026-01-05 to 2026-02-05 (24 days, 20 with trades)
+  Won 9, lost 11, flat 4
+  Profit/loss after charges: 1929.67 (before charges 3183.75, charges 1254.08)
+  Average day: 80.40
+  Best day 2026-01-28: 3197.93   Worst day 2026-01-16: -2186.04
+  Largest fall from a high, day by day: 6331.47 (low on 2026-01-08)
+  Luck check: COULD EASILY BE LUCK
+    With random wins and losses, a total this good turns up 41.9% of the time;
+    allowing for 1 attempt(s): 41.9% (passes at 5.0% or less)
+  Attempt 1 of 1 different version(s) tried on these practice days
+
+Test days: 6 day(s) locked (2026-02-06 to 2026-02-13). Open them once, when the strategy is finished.
+```
+
+What this means:
+
+- The rule ran on **24 practice days** and traded on 20 of them.
+- It **won on 9 days and lost on 11**. 4 days had no trade.
+- In total it made **₹1,929.67 after charges**. Charges alone were ₹1,254.08.
+- At its worst, the running total fell **₹6,331.47** below its earlier high. You would have had to sit through that.
+- **Luck check:** coin tosses do this well about 4 times in 10. So this is **no evidence** of a good rule, even though the total is a profit.
+- **6 test days are locked** and were not used.
+
+### Step 11: Use your own days
+
+1. Make a new folder, for example `my-days`.
+2. Put your CSV files in it, **one file per trading day**. The file names don't matter; the date is read from inside each file. You need at least 2 days. For the luck check to give an answer, use at least 13 days (10 practice days and 3 test days); more is better.
+3. In the terminal, type this, then a **space**, then drag the folder onto the terminal window, then press **Enter**:
+
+   ```bash
+   cargo run --example many_days --
+   ```
+
+### Step 12: Change the many-days rule
+
+Open `many_days.rs` (in the same **examples** folder as before) the same way as in Step 7. You can change:
+
+- `.stop_loss_pct(20)` and `.target_pct(30)`: the stop-loss and target, as in Step 8.
+- `OrderRequest::buy(call.clone(), 75)`: change `75` to the number of units.
+- `if ctx.step() == 15 {`: change `15` to use a different number of opening minutes, for example `30`.
+
+Save and run Step 11 again. The attempt count goes up by one for each new version.
+
+### Step 13: Unlock the test days (only once, at the end)
+
+When you are happy with your rule and will not change it again, run the same command as Step 11, add a **space** and `--open-test-days` at the end, and press **Enter**:
 
 ```bash
-curl -o day.csv https://raw.githubusercontent.com/mcp-lab-creator/fno-replay/main/crates/fno-replay/examples/data/synthetic-2025-11-24.csv
+cargo run --example many_days -- my-days --open-test-days
 ```
 
-Or put your own CSV file in this folder and name it `day.csv`.
+(Here `my-days` stands for your folder; you can drag it in as before.)
 
-**4. Open the file `src/main.rs`.** Delete everything in it and paste in the code from Way 1, step 2.
+Compare the test days with the practice days. If the rule did much worse on the test days, it does not really work. If you change the rule and unlock the test days again, the report warns you that they are no longer a fair test.
 
-**5. Change one line** in PART 2, so it points to your data file:
+> The attempt record is kept in a hidden folder called `.fno-replay` inside `fno-replay-main`. Don't delete it: it is what makes the attempt count honest.
 
-```rust
-let data_file = "day.csv";
-```
+---
 
-**6. Run it:**
+## Part 6: Let Claude write the rule for you
 
-```bash
-cargo run
-```
+If you have [Claude Code](https://claude.com/claude-code) (it needs a paid Claude plan), you don't need to edit any files. This project includes instructions that teach Claude how to use it.
 
-You should see the same output as in Way 1.
+1. Open the `fno-replay-main` folder in Claude Code.
+2. Describe your rule in plain English, for example:
 
-### What each part of the code does
+   > Buy the 26000 call when NIFTY crosses above 26,000, with a 20% stop-loss and a 30% target. What would it have made on the sample day?
 
-- **PART 1, your rules:** `on_bar` runs once every minute, right after that minute ends. It can only see what has already happened, never the future. If your rule is true, it places an order. `on_session_end` runs once at 15:30; here it sells anything still held.
-- **PART 2, the data:** loads one trading day from a CSV file. If the file has mistakes, it tells you the line number and stops.
-- **PART 3, the instruments:** says which index to watch and which option to buy (expiry date, strike price, call or put).
-- If an order can't be placed, the program prints `order refused` and the reason, instead of crashing.
-- **PART 4, the replay:** plays the whole day minute by minute, then prints every trade, the charges and the profit or loss.
+Claude writes the rule, runs it and explains each trade, the charges and the profit or loss, including the attempt count and luck check when you test many days. Your data stays on your computer, but anything Claude reads is sent to Claude, so check your data licence first.
 
-### How orders are filled
+---
 
-These rules decide the price of every trade. They are strict on purpose, so results are not better than real life.
+## If something goes wrong
 
-- **A buy or sell fills at the opening price of the next minute**, never at the price the strategy just saw.
-- **Stop-loss and target** are measured from the price you actually paid. A 20% stop-loss on 120.05 is 96.00 (rounded down to a valid price); a 30% target is 156.10 (rounded up).
-- **If the price jumps past your stop-loss** (opens below it), you sell at that worse opening price, not at the stop.
-- **If the stop-loss and the target are both hit in the same minute**, we can't know which came first, so the stop-loss is assumed to come first.
+- **`cargo: command not found`** (Mac) or **`cargo is not recognized`** (Windows): close the terminal and open a new one. If it still happens, install Rust again (Step 2).
+- **`could not find Cargo.toml`** or **`no example target named ...`**: the terminal is not inside the fno-replay folder. Do Step 4 again.
+- **`linker 'cc' not found`** or **`xcrun: error`** (Mac): run `xcode-select --install`, wait for it to finish, and try again.
+- **`link.exe not found`** (Windows): Visual Studio's C++ tools are missing. Run rustup-init.exe again and choose the Visual Studio option.
+- **A red `error` after you edited a file:** undo your last change (**Cmd + Z** / **Ctrl + Z**), save and try again. The message shows the line number with the problem.
+- **`order refused: no closed bar for this instrument yet`:** the option you chose is not in your data file, or has not traded yet that day. Check the expiry date, strike and Call/Put in `PART 3`.
+- **`Could not load ...`** followed by a list: your data file has mistakes. Each line of the list says which line of the file is wrong and why.
+- **`the test days would leave no practice days`:** your folder has only one day. Add more days (see Step 11).
+- **`Charges: not included`:** your data is from before 1 April 2023. fno-replay has no charge rates for those dates, so it shows the result **before charges** instead of guessing.
+- **The first run is slow:** that is normal. Rust builds everything once; later runs are fast.
+
+---
+
+## Words used here
+
+- **NIFTY:** the NIFTY 50 index of the National Stock Exchange of India.
+- **Option:** a contract you can buy. A **call (CE)** gains when NIFTY rises; a **put (PE)** gains when NIFTY falls.
+- **Strike:** the NIFTY level an option is based on, for example 26000.
+- **Expiry:** the date the option ends.
+- **Premium:** the price of one unit of an option, for example ₹120.00.
+- **Lot / units:** options are traded in fixed group sizes called lots. The sample uses 75 units.
+- **Bar:** the open, high, low and close price for one minute.
+- **Stop-loss:** sell automatically if the price falls by this much, to limit the loss.
+- **Target:** sell automatically if the price rises by this much, to take the profit.
+- **Slippage:** paying a little more, or getting a little less, than the price you expected.
+- **Charges:** brokerage, STT, exchange fee, SEBI fee, stamp duty and GST.
+- **STT:** securities transaction tax, paid when you sell.
+- **Drawdown ("largest fall from a high"):** the biggest drop from a high point. It shows how bad things got along the way.
+
+---
+
+## How prices and charges are worked out
+
+### How trades get their price
+
+These rules are strict on purpose, so results are never better than real life.
+
+- **A buy or sell happens at the opening price of the next minute**, never at the price the rule just saw.
+- **Stop-loss and target** are worked out from the price you actually paid. A 20% stop-loss on ₹120.05 is ₹96.00 (rounded down to a valid price); a 30% target is ₹156.10 (rounded up).
+- **If the price jumps past your stop-loss** between minutes, you sell at that worse price, not at the stop-loss.
+- **If the stop-loss and the target are both reached in the same minute**, nobody can know which came first, so it assumes the stop-loss (the worse one).
 - **If an option doesn't trade for 5 minutes** after your order, the order is cancelled. An old price is never used.
-- **You can't spend more cash than you have** (₹1,00,000 by default), and you can only sell what you hold.
-- **At 15:30**, orders placed in `on_session_end` fill at the option's last price of the day. Anything still held is valued at that price.
-- **Slippage** (paying a little more, receiving a little less) is off by default. Turn it on with `Replay::with_config`.
-- **Charges** build up with each trade. They count against the cash you can spend, and are taken from your cash at the end of the day.
+- **You can't spend more cash than you have** (₹1,00,000 by default, including charges already owed), and you can only sell what you hold.
+- **At 15:30**, anything you sell fills at the option's last price of the day. Anything still held is valued at that price.
+- **Slippage** is off by default. You can turn it on in `PART 4` of `strategy_template.rs` (`slippage_ticks`; each tick is ₹0.05 against you per trade).
 
 Every trade records which of these rules set its price. The full rules are in [`book.rs`](crates/fno-replay/src/book.rs).
 
 ### Charges
 
-Every trade pays these, worked out on the premium (price × quantity):
+Charges are worked out on the premium (price × quantity):
 
-- **Brokerage:** ₹20 per executed order. Change it if your broker charges differently.
-- **STT** (securities transaction tax): on sells only. 0.1% of the premium until 31 March 2026, 0.15% from 1 April 2026.
-- **Exchange transaction charge:** on buys and sells. 0.03553% (₹3,553 per crore) since 1 October 2024, including NSE's investor-protection (IPFT) contribution.
+- **Brokerage:** ₹20 per executed order by default. Change it to what your broker charges (Step 8).
+- **STT:** on sells only. 0.1% until 31 March 2026, 0.15% from 1 April 2026.
+- **Exchange transaction charge:** on buys and sells. 0.03553% (₹3,553 per crore) since 1 October 2024, including NSE's investor-protection contribution.
 - **SEBI fee:** ₹10 per crore, on buys and sells.
 - **Stamp duty:** 0.003%, on buys only.
 - **GST:** 18% of brokerage + exchange charge + SEBI fee.
 
-The engine picks the rates that applied on the date of your data, back to 1 April 2023. For older dates it says charges are not included rather than guess. STT is rounded to the nearest rupee for the whole day, as on a contract note. Everything else is rounded to the nearest paisa. Options held to expiry are not settled, so STT on exercise isn't charged.
+The engine uses the rates that applied on your data's date, back to 1 April 2023. For older dates it says charges are not included rather than guess. STT is rounded to the nearest rupee for the whole day, as on a contract note; everything else to the nearest paisa. Options held until expiry are not settled, so STT on exercise isn't charged.
 
-**Where the rates come from:** the current exchange charge and STT are checked against NSE's own circulars (NSE/FA/73061 and NSE/FATAX/73524). Before October 2024, NSE charged brokers by volume slab, so for those dates the engine uses the rate brokers commonly passed on. **The rates have not yet been checked against a real contract note.** If your broker's figures are different, you can use your own:
+**Where the rates come from:** the current exchange charge and STT are checked against NSE's own circulars (NSE/FA/73061 and NSE/FATAX/73524). Before October 2024, NSE charged brokers by volume slab, so for those dates the engine uses the rate brokers commonly passed on. **The rates have not yet been checked against a real contract note.** If your broker's figures differ, you can use your own (see [For programmers](#for-programmers)). The full rate table and its sources are in [`charges.rs`](crates/fno-replay/src/charges.rs).
+
+---
+
+## For programmers
+
+fno-replay is a Rust library. The examples above are small programs built on it. Library docs: [`lib.rs`](crates/fno-replay/src/lib.rs); CSV format details: [`data.rs`](crates/fno-replay/src/data.rs); many-day runs: [`study.rs`](crates/fno-replay/src/study.rs).
+
+**Use it from your own project:**
+
+```bash
+cargo new my-strategy
+cd my-strategy
+cargo add fno-replay --git https://github.com/mcp-lab-creator/fno-replay
+curl -o day.csv https://raw.githubusercontent.com/mcp-lab-creator/fno-replay/main/crates/fno-replay/examples/data/synthetic-2025-11-24.csv
+```
+
+Copy [`strategy_template.rs`](crates/fno-replay/examples/strategy_template.rs) into `src/main.rs` and run `cargo run -- day.csv`. You get the same result as in Step 9.
+
+**A strategy** implements the `Strategy` trait. `on_bar` runs once per minute after that minute's bars close (375 times, 09:16 to 15:30) and sees only closed bars through `Context`; `on_session_end` runs once at the close. Orders are placed with `ctx.submit(OrderRequest::buy(option, qty).stop_loss_pct(20).target_pct(30))`.
+
+**JSON output** for other programs and AI tools: `cargo run --example breakout -- --json`, `cargo run --example many_days -- --json`, or `result.to_json()` / `report.to_json()` in code. Money values are exact strings in rupees.
+
+**Your own charge rates:**
 
 ```rust
 use fno_replay::{ChargeModel, ChargeRates, Date, Price, ReplayConfig};
@@ -308,58 +472,9 @@ let config = ReplayConfig {
 // Then: Replay::with_config(data, config).run(&mut strategy)
 ```
 
-To turn charges off, use `charges: ChargeModel::None`. The full rate table and its sources are in [`charges.rs`](crates/fno-replay/src/charges.rs).
+Use `charges: ChargeModel::None` to turn charges off.
 
-## Testing over many days
-
-One good day proves nothing. If you keep changing a rule until one day looks good, you have only matched that day's random ups and downs. So fno-replay can run the same strategy over many days and helps you stay honest in three ways.
-
-**1. Practice days and test days.** The days are split by date. The older days (80% by default) are **practice days**: change your rule as often as you like and look at the results. The newest days are **test days**. They are locked: the strategy is not even run on them. When your rule is finished, open them **once**. If the rule did well on practice days but badly on test days, it was matched to noise.
-
-**2. Counting attempts.** Every different version of your rule that you run is written to a small file, `.fno-replay/attempts.txt`. The report tells you which attempt you are on, for example "Attempt 7 of 7". Running the same rule again does not count again. A good result after 40 tries means much less than the same result on your first try. (Deleting the file resets the count, so it only helps if you leave it alone.)
-
-**3. A luck check.** It asks: if every day's profit or loss had a random plus or minus sign, how often would the total be at least this good? That chance is multiplied by your number of attempts. At 5% or less the result **passes**. Otherwise it **could easily be luck**. Passing is not proof; it only means luck is not the easiest explanation. It needs at least 10 days.
-
-Try it on 30 made-up days:
-
-```bash
-cargo run --example many_days
-```
-
-You will see something like this:
-
-```text
-Practice days: 2026-01-05 to 2026-02-05 (24 days, 20 with trades)
-  Won 9, lost 11, flat 4
-  Profit/loss after charges: 1929.67 (before charges 3183.75, charges 1254.08)
-  Average day: 80.40
-  Best day 2026-01-28: 3197.93   Worst day 2026-01-16: -2186.04
-  Largest fall from a high, day by day: 6331.47 (low on 2026-01-08)
-  Luck check: COULD EASILY BE LUCK
-    With random wins and losses, a total this good turns up 41.9% of the time;
-    allowing for 1 attempt(s): 41.9% (passes at 5.0% or less)
-  Attempt 1 of 1 different version(s) tried on these practice days
-
-Test days: 6 day(s) locked (2026-02-06 to 2026-02-13). Open them once, when the strategy is finished.
-```
-
-The rule made ₹1,929.67 over 24 days, but it lost on more days than it won, and random results do this well about 4 times in 10. So this is no evidence of a good rule.
-
-To use your own data, put one CSV file per trading day in a folder (any file names; the date comes from inside the file) and give the folder's name:
-
-```bash
-cargo run --example many_days -- my-days/
-```
-
-When your rule is finished, open the test days:
-
-```bash
-cargo run --example many_days -- my-days/ --open-test-days
-```
-
-Add `--json` to get the report as JSON. The rule is in PART 1 of [`many_days.rs`](crates/fno-replay/examples/many_days.rs); change it there. Each day starts with fresh cash, and nothing is carried overnight.
-
-In your own code:
+**Many days in code:**
 
 ```rust
 let study = Study::load_dir("my-days", SessionConfig::default())?
@@ -368,46 +483,15 @@ let report = study.run(|_date| MyStrategy::default())?;
 println!("{report}");
 ```
 
-## Using with Claude Code
+Options: `.config(replay_config)`, `.holdout(Holdout::LastPercent(20))` (also `LastDays(n)`, `From(date)`, `None`) and `.open_test_days()`. Each day starts with fresh cash and a fresh strategy; nothing is carried overnight.
 
-This repo includes a [Claude Code](https://claude.com/claude-code) skill at [`.claude/skills/fno-replay-strategy/`](.claude/skills/fno-replay-strategy/SKILL.md). Open the `fno-replay` folder in Claude Code and describe your rule in plain English, for example:
-
-> Buy the 26000 call when NIFTY crosses above 26,000, with a 20% stop-loss and a 30% target. What would it have made on the sample day?
-
-Claude copies [`strategy_template.rs`](crates/fno-replay/examples/strategy_template.rs), writes your rule into it, runs it and explains each trade, the charges and the profit or loss. Your data stays on your computer, but anything Claude reads or prints is sent to Claude, so check your data vendor's licence before using real data.
-
-## Using your own market data
-
-Your file must be a CSV file with one trading day in it. The first line names the columns:
-
-```text
-timestamp,underlying,expiry,strike,option_type,open,high,low,close,volume,oi
-2025-11-24 09:15:00,NIFTY,,,,25975.00,25982.35,25973.15,25980.00,,
-2025-11-24 09:15:00,NIFTY,2025-11-25,26000,CE,118.00,118.60,107.55,108.00,150000,4800000
-```
-
-- **timestamp:** the minute the bar **starts**, in Indian time. `09:15:00` means the minute from 09:15 to 09:16.
-- **Index rows** (like NIFTY) leave `expiry`, `strike` and `option_type` empty.
-- **Option rows** fill in all three. `option_type` is `CE` (call) or `PE` (put).
-- **Prices** are in rupees, like `118.05`.
-- `volume` and `oi` can be left empty.
-
-To use your file, change `data_file` in PART 2 to its name. Then change the expiry date and strike in PART 3 so they match an option that is in your file. You can also run the ready-made example on your own file:
-
-```bash
-cargo run --example breakout -- path/to/your-day.csv
-```
-
-More details: [CSV format](crates/fno-replay/src/data.rs) and [library docs](crates/fno-replay/src/lib.rs).
-
-
-## Guarantees
+### Guarantees
 
 - **No look-ahead.** A strategy only sees bars that have closed. This is tested: replacing every bar after time T with random data must not change any decision made before T.
 - **Deterministic.** The same inputs give byte-identical results on every run and every machine. Prices and money are integers (ticks and paise), never floating point.
-- **Nothing hidden.** Every fill records why it happened, which fill rule set its price, and its charges. Results are also available as JSON with exact money values and the charge rates used.
+- **Nothing hidden.** Every fill records why it happened, which fill rule set its price, and its charges.
 
-## Roadmap
+### Roadmap
 
 **Phase 1: core replay engine**
 - [x] Read NIFTY index and options OHLC data from CSV
@@ -445,7 +529,7 @@ More details: [CSV format](crates/fno-replay/src/data.rs) and [library docs](cra
 
 ## Data
 
-No market data is included, and none will be. Market data is licensed by exchanges and vendors. Use your own CSV files. The repo ships small **synthetic** fixtures for tests and examples only.
+No market data is included, and none will be. Market data is licensed by exchanges and vendors. Use your own CSV files. The repo ships small **made-up** data files for tests and examples only.
 
 ## Disclaimer
 
