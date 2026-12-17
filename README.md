@@ -8,37 +8,238 @@ This is an **engine**, not an app. There is no UI. Other programs build on it.
 
 > **Status: pre-alpha.** Phase 1 (core replay) works: loading, validation, replay and the strategy interface. Orders are recorded but not yet filled. APIs will change.
 
-## Try it
+## Getting started (step by step)
+
+### Step 1: Install Rust
+
+Rust is the programming language this project is written in. Install it once.
+
+- **Mac or Linux:** open the Terminal app and run:
+
+  ```bash
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+  ```
+
+- **Windows:** download and run the installer from [rustup.rs](https://rustup.rs).
+
+Then close the terminal, open a new one, and check that it worked:
+
+```bash
+cargo --version
+```
+
+If you see a version number, Rust is ready.
+
+### Step 2: Download this project
 
 ```bash
 git clone https://github.com/mcp-lab-creator/fno-replay
 cd fno-replay
-cargo run --example breakout              # replays the bundled synthetic session
-cargo run --example breakout -- day.csv   # or your own data
 ```
+
+You are now inside the `fno-replay` folder. **Type every command below from inside this folder.**
+
+### Step 3: Run the ready-made example
+
+```bash
+cargo run --example breakout
+```
+
+The first run takes a minute while Rust builds everything. At the end you should see:
 
 ```text
 09:21:00  NIFTY bar 09:20:00 closed at 26004.00 (above 26000.00): buying 75 x NIFTY 2025-11-25 26000 CE
           order #1 recorded
+
+Replayed 375 steps; 1 order(s); fingerprint 813041ce87195ca5
 ```
 
-## Writing a strategy
+What this means:
+
+- The program replayed one full trading day (375 minutes) from a sample data file. The prices in it are made up.
+- At 09:20 NIFTY went above 26,000. The program saw this at 09:21, when that minute had finished, and bought the option.
+- The fingerprint is a short code for the whole result. The same data always gives the same fingerprint, on any computer.
+
+## Write your own strategy
+
+A **strategy** is your trading rules written as code. For example: "When NIFTY goes above 26,000, buy the 26000 call option."
+
+There are two ways to do it. **Way 1 is the easiest.**
+
+### Way 1: Inside this project (easiest)
+
+**1. Make a new file in exactly this place:**
+
+```text
+fno-replay/
+└── crates/
+    └── fno-replay/
+        └── examples/
+            ├── breakout.rs        <- the example you already ran
+            └── my_strategy.rs     <- make this new, empty file here
+```
+
+So: open the `fno-replay` folder, then `crates`, then `fno-replay`, then `examples`. Make a new file there named `my_strategy.rs`.
+
+**2. Copy all of this code into `my_strategy.rs` and save it:**
 
 ```rust
-use fno_replay::{Context, Instrument, OrderRequest, Price, Strategy};
+use fno_replay::{
+    Context, Date, Instrument, OptionKind, OrderRequest, Price, Replay, SessionConfig,
+    SessionLoader, Strategy,
+};
 
-struct Breakout { nifty: Instrument, call: Instrument }
+// PART 1: Your trading rules.
+// Rule: when NIFTY goes above 26,000, buy 75 units of the 26000 call option. Only once.
+struct MyStrategy {
+    nifty: Instrument,  // what we watch
+    option: Instrument, // what we buy
+}
 
-impl Strategy for Breakout {
+impl Strategy for MyStrategy {
+    // This runs once every minute, right after that minute ends.
     fn on_bar(&mut self, ctx: &mut Context<'_>) {
-        if ctx.crossed_above(&self.nifty, Price::from_rupees(26_000)) && ctx.orders().is_empty() {
-            ctx.submit(OrderRequest::buy(self.call.clone(), 75)).unwrap();
+        let nifty_crossed_26000 = ctx.crossed_above(&self.nifty, Price::from_rupees(26_000));
+        let no_orders_yet = ctx.orders().is_empty();
+
+        if nifty_crossed_26000 && no_orders_yet {
+            match ctx.submit(OrderRequest::buy(self.option.clone(), 75)) {
+                Ok(_) => println!("{}  bought 75 x {}", ctx.now(), self.option),
+                Err(problem) => println!("{}  order refused: {problem}", ctx.now()),
+            }
         }
     }
 }
+
+fn main() {
+    // PART 2: Load one day of market data from a CSV file.
+    let data_file = "crates/fno-replay/examples/data/synthetic-2025-11-24.csv";
+    let data = match SessionLoader::new(SessionConfig::default())
+        .csv_file(data_file)
+        .load()
+    {
+        Ok(data) => data,
+        Err(problems) => {
+            println!("Could not load {data_file}:\n{problems}");
+            return;
+        }
+    };
+
+    // PART 3: Tell the strategy which index and which option to use.
+    let expiry = Date::from_ymd(2025, 11, 25).unwrap();
+    let mut strategy = MyStrategy {
+        nifty: Instrument::index("NIFTY"),
+        option: Instrument::option(
+            "NIFTY",
+            expiry,
+            Price::from_rupees(26_000),
+            OptionKind::Call,
+        ),
+    };
+
+    // PART 4: Replay the whole day and show the result.
+    let result = Replay::new(data).run(&mut strategy);
+    println!("Finished. Orders placed: {}", result.orders.len());
+}
 ```
 
-`on_bar` runs once per minute, after that minute's bars close. Through `Context` the strategy can only see closed bars. See the [crate docs](crates/fno-replay/src/lib.rs) and [CSV format](crates/fno-replay/src/data.rs).
+**3. Run it** (from inside the `fno-replay` folder):
+
+```bash
+cargo run --example my_strategy
+```
+
+**4. You should see:**
+
+```text
+2025-11-24 09:21:00  bought 75 x NIFTY 2025-11-25 26000 CE
+Finished. Orders placed: 1
+```
+
+**5. Now change the rule and run it again.** Some easy changes to try:
+
+- Change `26_000` in PART 1 to another level, like `26_020`.
+- Change `75` to buy a different quantity.
+- Change `crossed_above` to `crossed_below` to buy when NIFTY falls below the level.
+- Change `OptionKind::Call` in PART 3 to `OptionKind::Put` to use a put option. Your data file must contain that option; if it doesn't, you'll see `order refused: no closed bar for this instrument yet`. The sample file only has the call.
+
+After each change, save the file and run step 3 again.
+
+### Way 2: In your own new project
+
+Use this if you want your strategy in its own folder, outside this project.
+
+**1. Make a new Rust project and go into it:**
+
+```bash
+cargo new my-strategy
+cd my-strategy
+```
+
+**2. Add this library to it:**
+
+```bash
+cargo add fno-replay --git https://github.com/mcp-lab-creator/fno-replay
+```
+
+**3. Get a data file.** Download the sample day and save it as `day.csv` in this folder:
+
+```bash
+curl -o day.csv https://raw.githubusercontent.com/mcp-lab-creator/fno-replay/main/crates/fno-replay/examples/data/synthetic-2025-11-24.csv
+```
+
+Or put your own CSV file in this folder and name it `day.csv`.
+
+**4. Open the file `src/main.rs`.** Delete everything in it and paste in the code from Way 1, step 2.
+
+**5. Change one line** in PART 2, so it points to your data file:
+
+```rust
+let data_file = "day.csv";
+```
+
+**6. Run it:**
+
+```bash
+cargo run
+```
+
+You should see the same output as in Way 1.
+
+### What each part of the code does
+
+- **PART 1, your rules:** `on_bar` runs once every minute, right after that minute ends. It can only see what has already happened, never the future. If your rule is true, it places an order.
+- **PART 2, the data:** loads one trading day from a CSV file. If the file has mistakes, it tells you the line number and stops.
+- **PART 3, the instruments:** says which index to watch and which option to buy (expiry date, strike price, call or put).
+- If an order can't be placed, the program prints `order refused` and the reason, instead of crashing.
+- **PART 4, the replay:** plays the whole day minute by minute and prints how many orders were placed.
+
+Right now orders are only recorded. Buying at a real price, profit and loss, and charges come in the next phases (see the roadmap below).
+
+## Using your own market data
+
+Your file must be a CSV file with one trading day in it. The first line names the columns:
+
+```text
+timestamp,underlying,expiry,strike,option_type,open,high,low,close,volume,oi
+2025-11-24 09:15:00,NIFTY,,,,25975.00,25982.35,25973.15,25980.00,,
+2025-11-24 09:15:00,NIFTY,2025-11-25,26000,CE,118.00,118.60,107.55,108.00,150000,4800000
+```
+
+- **timestamp:** the minute the bar **starts**, in Indian time. `09:15:00` means the minute from 09:15 to 09:16.
+- **Index rows** (like NIFTY) leave `expiry`, `strike` and `option_type` empty.
+- **Option rows** fill in all three. `option_type` is `CE` (call) or `PE` (put).
+- **Prices** are in rupees, like `118.05`.
+- `volume` and `oi` can be left empty.
+
+To use your file, change `data_file` in PART 2 to its name. Then change the expiry date and strike in PART 3 so they match an option that is in your file. You can also run the ready-made example on your own file:
+
+```bash
+cargo run --example breakout -- path/to/your-day.csv
+```
+
+More details: [CSV format](crates/fno-replay/src/data.rs) and [library docs](crates/fno-replay/src/lib.rs).
+
 
 ## Guarantees
 
