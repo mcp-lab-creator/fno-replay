@@ -6,7 +6,7 @@ You give it past market data, your strategy (written in Rust) and starting capit
 
 This is an **engine**, not an app. There is no UI. Other programs build on it.
 
-> **Status: pre-alpha.** Phases 1–3 work: loading, validation, replay, the strategy interface, fills (with stop-loss and target), positions, profit/loss and charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) using the rates for each date. The current charge rates are checked against NSE's circulars but **not yet against a real contract note**, so treat them as close estimates for now. APIs will change.
+> **Status: pre-alpha.** Phases 1–4 work: loading, validation, replay, the strategy interface, fills (with stop-loss and target), positions, profit/loss, charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) using the rates for each date, and testing over many days with locked test days, attempt counting and a luck check. The current charge rates are checked against NSE's circulars but **not yet against a real contract note**, so treat them as close estimates for now. APIs will change.
 
 ## Getting started (step by step)
 
@@ -310,6 +310,64 @@ let config = ReplayConfig {
 
 To turn charges off, use `charges: ChargeModel::None`. The full rate table and its sources are in [`charges.rs`](crates/fno-replay/src/charges.rs).
 
+## Testing over many days
+
+One good day proves nothing. If you keep changing a rule until one day looks good, you have only matched that day's random ups and downs. So fno-replay can run the same strategy over many days and helps you stay honest in three ways.
+
+**1. Practice days and test days.** The days are split by date. The older days (80% by default) are **practice days**: change your rule as often as you like and look at the results. The newest days are **test days**. They are locked: the strategy is not even run on them. When your rule is finished, open them **once**. If the rule did well on practice days but badly on test days, it was matched to noise.
+
+**2. Counting attempts.** Every different version of your rule that you run is written to a small file, `.fno-replay/attempts.txt`. The report tells you which attempt you are on, for example "Attempt 7 of 7". Running the same rule again does not count again. A good result after 40 tries means much less than the same result on your first try. (Deleting the file resets the count, so it only helps if you leave it alone.)
+
+**3. A luck check.** It asks: if every day's profit or loss had a random plus or minus sign, how often would the total be at least this good? That chance is multiplied by your number of attempts. At 5% or less the result **passes**. Otherwise it **could easily be luck**. Passing is not proof; it only means luck is not the easiest explanation. It needs at least 10 days.
+
+Try it on 30 made-up days:
+
+```bash
+cargo run --example many_days
+```
+
+You will see something like this:
+
+```text
+Practice days: 2026-01-05 to 2026-02-05 (24 days, 20 with trades)
+  Won 9, lost 11, flat 4
+  Profit/loss after charges: 1929.67 (before charges 3183.75, charges 1254.08)
+  Average day: 80.40
+  Best day 2026-01-28: 3197.93   Worst day 2026-01-16: -2186.04
+  Largest fall from a high, day by day: 6331.47 (low on 2026-01-08)
+  Luck check: COULD EASILY BE LUCK
+    With random wins and losses, a total this good turns up 41.9% of the time;
+    allowing for 1 attempt(s): 41.9% (passes at 5.0% or less)
+  Attempt 1 of 1 different version(s) tried on these practice days
+
+Test days: 6 day(s) locked (2026-02-06 to 2026-02-13). Open them once, when the strategy is finished.
+```
+
+The rule made ₹1,929.67 over 24 days, but it lost on more days than it won, and random results do this well about 4 times in 10. So this is no evidence of a good rule.
+
+To use your own data, put one CSV file per trading day in a folder (any file names; the date comes from inside the file) and give the folder's name:
+
+```bash
+cargo run --example many_days -- my-days/
+```
+
+When your rule is finished, open the test days:
+
+```bash
+cargo run --example many_days -- my-days/ --open-test-days
+```
+
+Add `--json` to get the report as JSON. The rule is in PART 1 of [`many_days.rs`](crates/fno-replay/examples/many_days.rs); change it there. Each day starts with fresh cash, and nothing is carried overnight.
+
+In your own code:
+
+```rust
+let study = Study::load_dir("my-days", SessionConfig::default())?
+    .attempt_record(".fno-replay/attempts.txt");
+let report = study.run(|_date| MyStrategy::default())?;
+println!("{report}");
+```
+
 ## Using with Claude Code
 
 This repo includes a [Claude Code](https://claude.com/claude-code) skill at [`.claude/skills/fno-replay-strategy/`](.claude/skills/fno-replay-strategy/SKILL.md). Open the `fno-replay` folder in Claude Code and describe your rule in plain English, for example:
@@ -375,9 +433,13 @@ More details: [CSV format](crates/fno-replay/src/data.rs) and [library docs](cra
 - [ ] Checked against real contract notes
 
 **Phase 4: many days, honestly**
-- Multi-session runs
-- Held-out test days the strategy is not tuned on, and a count of how many versions were tried, so a lucky result is not mistaken for a good strategy
-- Contract metadata by date (lot sizes, expiries, holidays)
+- [x] Run one strategy over a folder of days, with totals, best and worst day, and drawdown across days
+- [x] Locked test days the strategy is not tuned on
+- [x] A count of how many versions were tried
+- [x] A luck check that allows for the number of attempts
+- [ ] Contract details by date (lot sizes, expiries, holidays)
+
+**Next: an MCP server**, so AI tools such as Claude can run strategies through the engine directly.
 
 **Out of scope for v1:** option selling and margin (SPAN), live data, broker connectivity, a strategy language, any UI.
 

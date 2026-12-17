@@ -5,16 +5,16 @@ description: Write, run and change trading strategies with the fno-replay engine
 
 # Writing and running fno-replay strategies
 
-fno-replay replays one trading day minute by minute and calls a Rust strategy after each minute closes. It fills the strategy's orders under strict, documented rules, applies Indian F&O charges for that date, and reports every trade and the profit or loss before and after charges. Turn the user's rule, in their own words, into a Rust example file, run it, and explain the result in plain English.
+fno-replay replays trading days minute by minute and calls a Rust strategy after each minute closes. It fills the strategy's orders under strict, documented rules, applies Indian F&O charges for that date, and reports every trade and the profit or loss before and after charges. Turn the user's rule, in their own words, into a Rust example file, run it, and explain the result in plain English.
 
-## What the engine can and cannot do today (Phase 3)
+## What the engine can and cannot do today (Phase 4)
 
 - It **can** load and validate one day of CSV data, replay it without look-ahead, fill orders (next-minute open, stop-loss and target), track cash and positions, apply charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) using the rates for the data's date, and report profit/loss and the largest drawdown.
 - **Lead with profit/loss after charges** (`net_pnl`), and show before-charges (`gross_pnl`) and the charges next to it. On small option trades, charges often turn a small profit into a loss; point that out when it happens.
 - **The charge rates are checked against NSE circulars but not yet against a real contract note.** Call them close estimates, not exact; for dates before October 2024 they are a typical broker rate. If the user has their broker's contract note, suggest comparing, and use `ChargeModel::Custom` with their figures if they differ.
 - If `summary.charges_included` is `false` (data before 2023-04-01, or charges switched off), say plainly that the result is **before charges** and must not be called "net".
 - Options held to expiry are not settled (no STT on exercise), and positions still open at the end carry no exit charges. Mention this if the strategy holds to the close without selling.
-- It replays **one day**. One good day proves nothing about a strategy. If the user is pleased with a result, say so plainly.
+- It can also run one strategy over **many days** (a folder with one CSV per day) with locked test days, attempt counting and a luck check. See "Many days" below. One good day proves nothing about a strategy: if the user is pleased with a single-day result, say so plainly and offer a many-day run.
 
 ## Steps
 
@@ -85,6 +85,22 @@ Then offer one or two natural changes to try (level, quantity, direction, call o
 
 - New strategy files under `crates/fno-replay/examples/` are the user's experiments. Don't commit them unless asked.
 - `main` is protected: changes go through a branch and a pull request, and the three CI checks must pass.
+
+## Many days
+
+Use this when the user has more than one day of data, or asks whether a rule "works". Copy `crates/fno-replay/examples/many_days.rs` to a new example file, put the rule in PART 1 (the struct is made fresh each day; anything it remembers is for that day only), and run it with the folder:
+
+```bash
+cargo run -q --example my_rule -- path/to/days/
+```
+
+Report it honestly:
+
+- **Lead with the practice-day total after charges**, then won/lost days, the worst day and the largest fall day by day. An average that comes from one big day is fragile; say so.
+- **Always state the attempt number** ("this is attempt 6 on these days"). The more attempts, the less a good result means. Never delete or edit `.fno-replay/attempts.txt` and never point the record somewhere else to reset the count.
+- **Quote the luck check's verdict.** "Could easily be luck" means no evidence of a good rule, even if the total is positive. "Passes" means luck is not the easiest explanation, not that the rule will make money. Fewer than 10 days: say there are too few days to tell.
+- **Do not open the test days** (`--open-test-days`) unless the user says the rule is finished and asks for it. Explain they should be opened once. When they are open, compare test with practice: much worse on test days means the rule was fitted to noise. If the report warns that several versions have been run on the test days, tell the user they are no longer a clean test.
+- Each day starts with fresh cash and nothing is carried overnight.
 
 ## How orders are filled
 
@@ -186,6 +202,8 @@ let p = Price::from_paise(12_005);          // ₹120.05
 
 `Price` supports `+`, `-`, `.times(qty)`, `.percent_floor(pct)` and comparisons.
 
+**Many days:** `Study::load_dir(folder, SessionConfig::default())?` (or `Study::new(vec_of_session_data)?`), then `.config(replay_config)`, `.holdout(Holdout::LastPercent(20))` (default; also `LastDays(n)`, `From(date)`, `None`), `.attempt_record(".fno-replay/attempts.txt")`, `.open_test_days()`, and `.run(|date| MyStrategy { .. })?`. The report: `report.practice.summary` (`net_pnl`, `gross_pnl`, `charges`, `winning_days`, `losing_days`, `worst_day`, `max_drawdown`, `luck.verdict`), `report.practice.days` (one `DayResult` per day), `report.test` (`TestDays::Locked { .. }` or `TestDays::Open(period)`), `report.attempts` (`number`, `distinct`, `test_openings`), `println!("{report}")` and `report.to_json()`.
+
 ## Rules that keep results honest
 
 - **Integer maths only for prices.** `Price` is whole paise. Never use `f32`/`f64` for prices; the project's lints warn on float arithmetic.
@@ -193,4 +211,4 @@ let p = Price::from_paise(12_005);          // ₹120.05
 - **Use the engine's stop-loss and target** (`stop_loss_pct`, `target_pct`) instead of checking prices yourself in `on_bar`. Hand-written exits only see closed bars, so they act a minute late and miss levels touched inside a bar.
 - `crossed_above`/`crossed_below` compare the last two **closed** bars and fire only on the minute the newer one closed. To trade a cross once, also check `ctx.orders().is_empty()` or a flag.
 - `latest()` can be minutes old if an option hasn't traded. Use `bar_this_step()` when you need a fresh price.
-- **Don't tune a rule until one day looks good.** Changing levels until the sample day shows a profit just fits the noise of that day. If the user does this, point it out kindly and suggest testing on other days.
+- **Don't tune a rule until one day looks good.** Changing levels until the sample day shows a profit just fits the noise of that day. If the user does this, point it out kindly and suggest a many-day run, where the attempt count and luck check make this visible.

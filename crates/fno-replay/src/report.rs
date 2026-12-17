@@ -276,7 +276,7 @@ fn percent_text(ppb: u64) -> String {
     format!("{whole}.{}", digits.trim_end_matches('0'))
 }
 
-fn bool_text(b: bool) -> &'static str {
+pub(crate) fn bool_text(b: bool) -> &'static str {
     if b {
         "true"
     } else {
@@ -284,7 +284,7 @@ fn bool_text(b: bool) -> &'static str {
     }
 }
 
-fn push_json_str(j: &mut String, s: &str) {
+pub(crate) fn push_json_str(j: &mut String, s: &str) {
     j.push('"');
     for c in s.chars() {
         match c {
@@ -302,31 +302,31 @@ fn push_json_str(j: &mut String, s: &str) {
     j.push('"');
 }
 
-fn key(j: &mut String, k: &str) {
+pub(crate) fn key(j: &mut String, k: &str) {
     push_json_str(j, k);
     j.push(':');
 }
 
-fn kv_raw(j: &mut String, k: &str, v: &str) {
+pub(crate) fn kv_raw(j: &mut String, k: &str, v: &str) {
     key(j, k);
     j.push_str(v);
     j.push(',');
 }
 
-fn kv_str(j: &mut String, k: &str, v: &str) {
+pub(crate) fn kv_str(j: &mut String, k: &str, v: &str) {
     key(j, k);
     push_json_str(j, v);
     j.push(',');
 }
 
-fn kv_opt_str(j: &mut String, k: &str, v: Option<String>) {
+pub(crate) fn kv_opt_str(j: &mut String, k: &str, v: Option<String>) {
     match v {
         Some(v) => kv_str(j, k, &v),
         None => kv_raw(j, k, "null"),
     }
 }
 
-fn kv_money(j: &mut String, k: &str, v: Price) {
+pub(crate) fn kv_money(j: &mut String, k: &str, v: Price) {
     kv_str(j, k, &v.to_string());
 }
 
@@ -335,7 +335,7 @@ fn kv_opt_time(j: &mut String, k: &str, v: Option<Timestamp>) {
 }
 
 /// Closes an object, dropping a trailing comma.
-fn end_obj(j: &mut String) {
+pub(crate) fn end_obj(j: &mut String) {
     if j.ends_with(',') {
         j.pop();
     }
@@ -344,7 +344,7 @@ fn end_obj(j: &mut String) {
 }
 
 /// Closes an array, dropping a trailing comma.
-fn end_arr(j: &mut String) {
+pub(crate) fn end_arr(j: &mut String) {
     if j.ends_with(',') {
         j.pop();
     }

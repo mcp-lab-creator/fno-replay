@@ -4,12 +4,13 @@
 //! session minute by minute. The strategy only ever sees bars that have
 //! already closed.
 //!
-//! **Status: pre-alpha, Phase 3.** Data loading, validation, replay, the
+//! **Status: pre-alpha, Phase 4.** Data loading, validation, replay, the
 //! strategy interface, fills (with stop-loss and target), positions, cash,
 //! charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST, by date)
-//! and P&L work. See [`book`] for every fill rule and [`charges`] for the
-//! rates. The charge rates have not yet been checked against a real
-//! contract note.
+//! and P&L work, for one day or for many days with locked test days, attempt
+//! counting and a luck check. See [`book`] for every fill rule, [`charges`]
+//! for the rates and [`study`] for many-day runs. The charge rates have not
+//! yet been checked against a real contract note.
 //!
 //! # Example
 //!
@@ -81,6 +82,7 @@ mod price;
 mod replay;
 mod report;
 mod strategy;
+pub mod study;
 mod time;
 
 pub use bar::{Bar, SessionConfig};
@@ -93,5 +95,9 @@ pub use price::{ParsePriceError, Price};
 pub use replay::{Context, PositionReport, Replay, ReplayResult, StepInfo, Summary};
 pub use strategy::{
     CancelReason, ExitLevel, Order, OrderError, OrderId, OrderRequest, OrderStatus, Side, Strategy,
+};
+pub use study::{
+    Attempts, DayResult, Holdout, LuckCheck, Period, PeriodSummary, Study, StudyError, StudyReport,
+    TestDays, Verdict,
 };
 pub use time::{Date, TimeOfDay, Timestamp};
