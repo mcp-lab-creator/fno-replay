@@ -27,18 +27,23 @@
 //!   the close) fill at the option's last close, if it traded within
 //!   `max_wait_bars` bars of the close. Open stop-loss/target orders lapse.
 //!   Positions still open are valued at the last close.
-//! * **Charges are not included yet** (Phase 3). All P&L is before charges.
+//! * **Charges** (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST)
+//!   are worked out from each fill's premium turnover, using the rates for
+//!   the session date. See [`crate::charges`]. They build up during the day,
+//!   count against the cash you can spend, and are taken from cash at the
+//!   close.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::bar::Bar;
+use crate::charges::{ChargeMeter, ChargeModel, Charges};
 use crate::instrument::{Instrument, InstrumentId};
 use crate::price::Price;
 use crate::strategy::{
     CancelReason, ExitLevel, Order, OrderError, OrderId, OrderRequest, OrderStatus, Side,
 };
-use crate::time::Timestamp;
+use crate::time::{Date, Timestamp};
 
 /// How the simulated account behaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +55,9 @@ pub struct ReplayConfig {
     /// Bars an order may wait for its option to trade before it is cancelled,
     /// counting the first bar it could fill in. Default 5. Minimum 1.
     pub max_wait_bars: u32,
+    /// Brokerage, taxes and fees. Default: NSE index option rates for the
+    /// session date and ₹20 brokerage per executed order.
+    pub charges: ChargeModel,
 }
 
 impl Default for ReplayConfig {
@@ -58,6 +66,7 @@ impl Default for ReplayConfig {
             starting_cash: Price::from_rupees(100_000),
             slippage_ticks: 0,
             max_wait_bars: 5,
+            charges: ChargeModel::default(),
         }
     }
 }
@@ -144,6 +153,9 @@ pub struct Fill {
     pub slippage: Price,
     /// Why this price.
     pub reason: FillReason,
+    /// This fill's own share of charges, rounded to paise. The day's total
+    /// is worked out on combined turnover and can differ by a few paise.
+    pub charges: Price,
 }
 
 /// Units held in one option.
@@ -189,10 +201,11 @@ pub(crate) struct Book {
     exits: Vec<Exit>,
     pub(crate) fills: Vec<Fill>,
     pub(crate) session_over: bool,
+    pub(crate) meter: ChargeMeter,
 }
 
 impl Book {
-    pub(crate) fn new(config: ReplayConfig, tick: Price, interval: u32) -> Book {
+    pub(crate) fn new(config: ReplayConfig, date: Date, tick: Price, interval: u32) -> Book {
         Book {
             cash: config.starting_cash,
             config: ReplayConfig {
@@ -207,7 +220,22 @@ impl Book {
             exits: Vec::new(),
             fills: Vec::new(),
             session_over: false,
+            meter: ChargeMeter::new(config.charges, date),
         }
+    }
+
+    /// Charges built up today and not yet taken from cash.
+    pub(crate) fn accrued_charges(&self) -> Price {
+        if self.session_over {
+            Price::ZERO
+        } else {
+            self.meter.total().total()
+        }
+    }
+
+    /// The day's charges, rounded as on a contract note.
+    pub(crate) fn charges(&self) -> Charges {
+        self.meter.total()
     }
 
     fn slippage(&self) -> Price {
@@ -333,12 +361,14 @@ impl Book {
             }
         }
         self.exits.clear();
+        self.cash -= self.meter.total().total();
         self.session_over = true;
     }
 
-    /// Cash plus every open position valued at its latest close.
+    /// Cash plus every open position valued at its latest close, minus
+    /// charges built up so far.
     pub(crate) fn equity<'b>(&self, latest: impl Fn(InstrumentId) -> Option<&'b Bar>) -> Price {
-        self.cash
+        self.cash - self.accrued_charges()
             + self
                 .positions
                 .iter()
@@ -365,15 +395,17 @@ impl Book {
                 let slip = self.slippage();
                 let price = reference + slip;
                 let cost = price.times(quantity);
-                if cost > self.cash {
+                let available = self.cash - self.accrued_charges();
+                if cost > available {
                     self.orders[i].status =
                         OrderStatus::Cancelled(CancelReason::InsufficientCash {
                             needed: cost,
-                            available: self.cash,
+                            available,
                         });
                     return;
                 }
                 self.cash -= cost;
+                let charges = self.meter.record(Side::Buy, cost);
                 let pos = self.positions.entry(id).or_insert_with(|| Position {
                     instrument: instrument.clone(),
                     quantity: 0,
@@ -393,6 +425,7 @@ impl Book {
                     reference_price: reference,
                     slippage: slip,
                     reason,
+                    charges,
                 });
                 let stop = self.orders[i].stop_loss.map(|l| match l {
                     ExitLevel::Percent(p) => price.percent_floor(100 - p).round_down_to(self.tick),
@@ -451,6 +484,7 @@ impl Book {
         pos.quantity -= quantity;
         let remaining = pos.quantity;
         self.cash += proceeds;
+        let charges = self.meter.record(Side::Sell, proceeds);
         self.fills.push(Fill {
             order,
             time,
@@ -461,6 +495,7 @@ impl Book {
             reference_price: reference,
             slippage: reference - price,
             reason,
+            charges,
         });
         // Exits can never protect more units than are held: trim the newest first.
         let mut covered: u32 = self

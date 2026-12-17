@@ -5,13 +5,15 @@ description: Write, run and change trading strategies with the fno-replay engine
 
 # Writing and running fno-replay strategies
 
-fno-replay replays one trading day minute by minute and calls a Rust strategy after each minute closes. It fills the strategy's orders under strict, documented rules and reports every trade and the profit or loss. Turn the user's rule, in their own words, into a Rust example file, run it, and explain the result in plain English.
+fno-replay replays one trading day minute by minute and calls a Rust strategy after each minute closes. It fills the strategy's orders under strict, documented rules, applies Indian F&O charges for that date, and reports every trade and the profit or loss before and after charges. Turn the user's rule, in their own words, into a Rust example file, run it, and explain the result in plain English.
 
-## What the engine can and cannot do today (Phase 2)
+## What the engine can and cannot do today (Phase 3)
 
-- It **can** load and validate one day of CSV data, replay it without look-ahead, fill orders (next-minute open, stop-loss and target), track cash and positions, and report profit/loss and the largest drawdown.
-- It **cannot yet** include charges (brokerage, STT, exchange fees, stamp duty, GST). Those come in Phase 3.
-- **Every profit/loss you report must say "before charges".** Real charges make every trade a little worse; on small option trades they can turn a small profit into a loss. Never call a result "net" or "what you would have kept".
+- It **can** load and validate one day of CSV data, replay it without look-ahead, fill orders (next-minute open, stop-loss and target), track cash and positions, apply charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) using the rates for the data's date, and report profit/loss and the largest drawdown.
+- **Lead with profit/loss after charges** (`net_pnl`), and show before-charges (`gross_pnl`) and the charges next to it. On small option trades, charges often turn a small profit into a loss; point that out when it happens.
+- **The charge rates are checked against NSE circulars but not yet against a real contract note.** Call them close estimates, not exact; for dates before October 2024 they are a typical broker rate. If the user has their broker's contract note, suggest comparing, and use `ChargeModel::Custom` with their figures if they differ.
+- If `summary.charges_included` is `false` (data before 2023-04-01, or charges switched off), say plainly that the result is **before charges** and must not be called "net".
+- Options held to expiry are not settled (no STT on exercise), and positions still open at the end carry no exit charges. Mention this if the strategy holds to the close without selling.
 - It replays **one day**. One good day proves nothing about a strategy. If the user is pleased with a result, say so plainly.
 
 ## Steps
@@ -51,7 +53,7 @@ If cargo is missing, tell the user to install Rust from https://rustup.rs. Don't
 2. Edit only the parts marked `EDIT`:
    - PART 1: the one-line rule comment, the struct fields, `on_bar` and `on_session_end`.
    - PART 3: the instruments. The expiry, strike and Call/Put must exist in the data. If unsure, run once and check the loaded instruments, or look at the CSV's option columns.
-   - PART 4 (optional): starting cash and slippage, if the user asks.
+   - PART 4 (optional): starting cash, slippage or brokerage per order, if the user asks.
 3. Keep PART 2 and the printing in PART 4 as they are.
 
 ### 4. Run it
@@ -72,10 +74,10 @@ Tell the user, in plain English:
 - each **trade**: time, buy or sell, quantity, option, the price, and the reason the engine gives (next-minute open, stop-loss, target, gap, end of day). Also say **why the strategy placed the order** (which part of the rule was true at that minute);
 - that a bar is only seen once it has closed and an order fills at the **next** minute's open, so a signal on the 09:20 bar is placed at 09:21 and fills at the 09:21 open;
 - any cancelled orders and their reason;
-- profit/loss **before charges**, split into realised (sold) and unrealised (still held, valued at the last close) when both are non-zero, and the largest fall from a high;
+- profit/loss **after charges**, then before charges and the charges breakdown (brokerage, STT, exchange, SEBI, stamp, GST); split realised (sold) and unrealised (still held, valued at the last close) when both are non-zero; and the largest fall from a high;
 - the fingerprint, if they compare runs (same data and same rule always give the same fingerprint).
 
-Check the arithmetic you show: (sell price − buy price) × quantity must match the reported figure. If it doesn't, say so rather than smoothing it over.
+Check the arithmetic you show: (sell price − buy price) × quantity must match the gross figure, and gross − charges must match the net figure. If it doesn't, say so rather than smoothing it over.
 
 Then offer one or two natural changes to try (level, quantity, direction, call or put, stop-loss or target size).
 
@@ -99,6 +101,19 @@ Know these, so you can explain every trade:
 - **Sells** only close what is held (no short selling). A sell for more than you hold, minus sells already waiting, is refused. A manual sell reduces the quantity the stop-loss/target protects.
 - **End of day:** orders placed in `on_session_end` fill at the option's last close of the day (reason `session_end`), if it traded in the last 5 minutes. Stop-loss/target orders lapse at the close. Positions still held stay open and are valued at the last close.
 - **Slippage** is 0 by default. `ReplayConfig { slippage_ticks: n, .. }` makes market and stop fills n × 0.05 worse. Targets get none.
+
+## How charges work
+
+Worked out on premium turnover (price × quantity) for the whole day, as on a contract note:
+
+- Brokerage: flat per executed order, default ₹20. Every fill is one order, including stop-loss, target and end-of-day sells.
+- STT: sells only. 0.0625% from 2023-04-01, 0.1% from 2024-10-01, 0.15% from 2026-04-01. Rounded to the nearest rupee for the day.
+- Exchange charge (including NSE's IPFT contribution): both sides. 0.03553% from 2024-10-01 (checked against NSE circulars). Before that NSE charged brokers by volume slab, so the table uses common broker rates: 0.0505% from 2023-04-01, 0.05% from 2024-04-01.
+- SEBI fee ₹10 per crore, both sides. Stamp duty 0.003%, buys only. GST 18% of brokerage + exchange + SEBI.
+- Everything except STT is rounded to the nearest paisa. Each fill also shows its own share (`fill.charges`); shares can differ from the day total by a few paise because of rounding.
+- Charges build up during the day, reduce the cash you can spend (`ctx.cash()`), and are taken from cash at the close.
+
+Change brokerage with `ReplayConfig { charges: ChargeModel::NseIndexOptions { brokerage_per_order: Price::from_rupees(0) }, .. }`; use your own rates with `ChargeModel::Custom { rates, brokerage_per_order }`; turn them off with `ChargeModel::None`. The rate table and sources are in `crates/fno-replay/src/charges.rs`.
 
 ## API cheat sheet
 
@@ -125,7 +140,7 @@ A `Bar` has `start`, `open`, `high`, `low`, `close` (`Price`), `volume` (`u64`) 
 
 - `ctx.position(&inst)`: `Option<&Position>` if you hold at least one unit; `Position` has `quantity`, `cost` (total paid), `average_price()`, `realised_pnl`
 - `ctx.positions()`: every option held
-- `ctx.cash()`, `ctx.equity()` (cash + holdings at their latest close)
+- `ctx.cash()` (spendable: cash minus today's charges so far), `ctx.equity()` (cash + holdings at their latest close − charges so far), `ctx.charges()` (today's charges so far)
 - `ctx.orders()`: `&[Order]` with `status`: `Pending`, `Filled` or `Cancelled(reason)`
 - `ctx.fills()`: `&[Fill]` so far
 
@@ -152,10 +167,11 @@ Quantity is in **units**, not lots. `submit` refuses: zero quantity; an index (n
 `submit` returning `Ok` means the order was **accepted**, not filled. It may still be cancelled (no cash, option stopped trading). Report trades from `result.fills`, not from accepted orders.
 
 **After the run:** `let result = Replay::new(data).run(&mut strategy);`
-- `result.fills`: each has `time`, `side`, `quantity`, `instrument`, `price`, `reference_price`, `slippage`, `reason` (`.code()`, `.explanation()`; `Display` prints the explanation)
+- `result.fills`: each has `time`, `side`, `quantity`, `instrument`, `price`, `reference_price`, `slippage`, `charges` (this fill's share), `reason` (`.code()`, `.explanation()`; `Display` prints the explanation)
 - `result.orders`: final status of every order
 - `result.positions`: each option traded, with `quantity` still held, `mark_price` (last close), `realised_pnl`, `unrealised_pnl`
-- `result.summary`: `starting_cash`, `ending_cash`, `realised_pnl`, `unrealised_pnl`, `ending_equity`, `max_drawdown`, `max_drawdown_at`, `charges_included` (always `false` for now)
+- `result.summary`: `starting_cash`, `ending_cash`, `realised_pnl`, `unrealised_pnl`, `gross_pnl`, `charges` (`.brokerage`, `.exchange`, `.sebi`, `.stt`, `.stamp`, `.gst`, `.total()`; `Display` prints the breakdown), `net_pnl`, `ending_equity` (after charges), `max_drawdown`, `max_drawdown_at`, `charges_included`
+- `result.charge_rates` (`Option<ChargeRates>`, with `effective_from`) and `result.brokerage_per_order`
 - `result.to_json()`, `result.fingerprint()`
 
 **Instruments and prices:**

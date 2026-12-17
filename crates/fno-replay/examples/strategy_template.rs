@@ -10,7 +10,7 @@
 //! CI compiles this file, so it always matches the current API.
 
 use fno_replay::{
-    Context, Date, Instrument, OptionKind, OrderRequest, Price, Replay, ReplayConfig,
+    ChargeModel, Context, Date, Instrument, OptionKind, OrderRequest, Price, Replay, ReplayConfig,
     SessionConfig, SessionLoader, Strategy,
 };
 
@@ -96,10 +96,15 @@ fn main() {
     };
 
     // PART 4: Replay the whole day and show the result.
-    // EDIT (optional): starting cash and slippage (ticks of 0.05 against you per fill).
+    // EDIT (optional): starting cash, slippage (ticks of 0.05 against you per
+    // fill) and brokerage per executed order. Taxes and exchange fees use the
+    // published rates for the data's date.
     let config = ReplayConfig {
         starting_cash: Price::from_rupees(100_000),
         slippage_ticks: 0,
+        charges: ChargeModel::NseIndexOptions {
+            brokerage_per_order: Price::from_rupees(20),
+        },
         ..ReplayConfig::default()
     };
     let result = Replay::with_config(data, config).run(&mut strategy);
@@ -124,14 +129,17 @@ fn main() {
     }
     let s = &result.summary;
     println!();
-    println!(
-        "Profit/loss before charges: {}",
-        s.realised_pnl + s.unrealised_pnl
-    );
+    println!("Profit/loss before charges: {}", s.gross_pnl);
     println!(
         "  realised (sold): {}   unrealised (still held): {}",
         s.realised_pnl, s.unrealised_pnl
     );
+    if s.charges_included {
+        println!("Charges: {}", s.charges);
+        println!("Profit/loss after charges: {}", s.net_pnl);
+    } else {
+        println!("Charges: not included (no rate table for this date)");
+    }
     println!("Account: {} -> {}", s.starting_cash, s.ending_equity);
     println!("Largest fall from a high: {}", s.max_drawdown);
     println!("Fingerprint: {}", result.fingerprint());

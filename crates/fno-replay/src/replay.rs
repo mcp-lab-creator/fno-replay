@@ -2,6 +2,7 @@
 
 use crate::bar::Bar;
 use crate::book::{Book, Fill, Position, ReplayConfig};
+use crate::charges::{ChargeRates, Charges};
 use crate::data::{Issue, SessionData};
 use crate::instrument::{Instrument, InstrumentId};
 use crate::price::Price;
@@ -67,6 +68,7 @@ impl Replay {
         let end = Timestamp::new(data.date, data.config.market_close);
         let book = Book::new(
             config,
+            data.date,
             data.config.option_tick,
             data.config.bar_interval_secs,
         );
@@ -222,7 +224,12 @@ impl Replay {
         let starting_cash = self.book.config.starting_cash;
         let realised_pnl: Price = positions.iter().map(|p| p.realised_pnl).sum();
         let unrealised_pnl: Price = positions.iter().map(|p| p.unrealised_pnl).sum();
-        let ending_equity = self.book.cash
+        // If the replay stopped early, today's charges are not yet taken from
+        // cash; take them now so the numbers are comparable.
+        let ending_cash = self.book.cash - self.book.accrued_charges();
+        let charges = self.book.charges();
+        let gross_pnl = realised_pnl + unrealised_pnl;
+        let ending_equity = ending_cash
             + positions
                 .iter()
                 .map(|p| p.mark_price.times(p.quantity))
@@ -241,15 +248,18 @@ impl Replay {
 
         let summary = Summary {
             starting_cash,
-            ending_cash: self.book.cash,
+            ending_cash,
             realised_pnl,
             unrealised_pnl,
+            gross_pnl,
+            charges,
+            net_pnl: gross_pnl - charges.total(),
             ending_equity,
             max_drawdown,
             max_drawdown_at,
             orders: self.book.orders.len(),
             fills: self.book.fills.len(),
-            charges_included: false,
+            charges_included: self.book.meter.rates().is_some(),
         };
 
         ReplayResult {
@@ -257,6 +267,8 @@ impl Replay {
             steps: self.step,
             completed: self.state == State::Finished,
             config: self.book.config,
+            charge_rates: self.book.meter.rates(),
+            brokerage_per_order: self.book.meter.brokerage_per_order(),
             orders: self.book.orders,
             fills: self.book.fills,
             positions,
@@ -286,18 +298,28 @@ pub struct PositionReport {
     pub realised_pnl: Price,
 }
 
-/// Headline numbers for a replay. All P&L is **before charges** until Phase 3.
+/// Headline numbers for a replay.
+///
+/// `realised_pnl`, `unrealised_pnl` and `gross_pnl` are before charges;
+/// `net_pnl` and `ending_equity` are after them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Summary {
     /// Cash at the start.
     pub starting_cash: Price,
-    /// Cash at the end.
+    /// Cash at the end, after charges.
     pub ending_cash: Price,
-    /// Profit or loss from completed sells.
+    /// Profit or loss from completed sells, before charges.
     pub realised_pnl: Price,
-    /// Profit or loss on positions still open, at the last close.
+    /// Profit or loss on positions still open, at the last close, before charges.
     pub unrealised_pnl: Price,
-    /// Cash plus open positions at the last close.
+    /// `realised_pnl + unrealised_pnl`: before charges.
+    pub gross_pnl: Price,
+    /// The day's charges, rounded as on a contract note.
+    pub charges: Charges,
+    /// `gross_pnl - charges`: what you would have kept. Open positions carry
+    /// no exit charges, so this is slightly better than closing them would be.
+    pub net_pnl: Price,
+    /// Cash plus open positions at the last close, after charges.
     pub ending_equity: Price,
     /// Largest fall in account value from a previous high, minute by minute.
     pub max_drawdown: Price,
@@ -307,7 +329,8 @@ pub struct Summary {
     pub orders: usize,
     /// Fills executed.
     pub fills: usize,
-    /// Always `false` until Phase 3 adds brokerage, STT and other charges.
+    /// `false` if no charges were applied: [`crate::ChargeModel::None`], or a
+    /// session date with no rate table (before 2023-04-01).
     pub charges_included: bool,
 }
 
@@ -322,6 +345,10 @@ pub struct ReplayResult {
     pub completed: bool,
     /// Account settings used.
     pub config: ReplayConfig,
+    /// The charge rates applied, if any.
+    pub charge_rates: Option<ChargeRates>,
+    /// Brokerage per executed order, if charges were applied.
+    pub brokerage_per_order: Option<Price>,
     /// Orders the strategy submitted, with their final status.
     pub orders: Vec<Order>,
     /// Every fill, in the order it happened.
@@ -330,7 +357,7 @@ pub struct ReplayResult {
     pub positions: Vec<PositionReport>,
     /// Headline numbers.
     pub summary: Summary,
-    /// Account value at the open and after each step.
+    /// Account value (after charges so far) at the open and after each step.
     pub equity_curve: Vec<(Timestamp, Price)>,
     /// Data warnings from loading.
     pub warnings: Vec<Issue>,
@@ -458,9 +485,14 @@ impl Context<'_> {
         &self.book.fills
     }
 
-    /// Cash available now.
+    /// Cash you can spend now: cash minus today's charges so far.
     pub fn cash(&self) -> Price {
-        self.book.cash
+        self.book.cash - self.book.accrued_charges()
+    }
+
+    /// Today's charges so far, rounded as on a contract note.
+    pub fn charges(&self) -> Charges {
+        self.book.charges()
     }
 
     /// Your position in an option, if you hold at least one unit.
@@ -474,7 +506,7 @@ impl Context<'_> {
         self.book.positions.values().filter(|p| p.quantity > 0)
     }
 
-    /// Cash plus open positions valued at their latest close.
+    /// Cash plus open positions valued at their latest close, after charges so far.
     pub fn equity(&self) -> Price {
         let (data, visible) = (self.data, self.visible);
         self.book.equity(|id| {
