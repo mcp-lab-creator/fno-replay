@@ -6,3 +6,6 @@
 /data/
 *.parquet
 !**/tests/fixtures/**
+
+# fno-replay attempt records (see src/study.rs). Kept out of git by default.
+/.fno-replay/

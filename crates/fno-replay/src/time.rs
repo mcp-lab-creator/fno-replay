@@ -35,6 +35,19 @@ impl Date {
         self.days
     }
 
+    /// The date `n` days later (or earlier, if `n` is negative).
+    pub fn plus_days(self, n: i32) -> Date {
+        Date {
+            days: self.days + n,
+        }
+    }
+
+    /// Day of the week, Monday = 0 to Sunday = 6.
+    pub fn weekday(self) -> u32 {
+        // 1970-01-01 was a Thursday (3).
+        u32::try_from((self.days + 3).rem_euclid(7)).expect("0..7")
+    }
+
     /// Parses `YYYY-MM-DD` or `DD-Mon-YYYY` (e.g. `25-Nov-2025`, as in exchange bhavcopies).
     pub fn parse(s: &str) -> Option<Date> {
         let s = s.trim();
@@ -328,5 +341,15 @@ mod tests {
         ] {
             assert_eq!(Timestamp::parse(s), None, "{s}");
         }
+    }
+
+    #[test]
+    fn plus_days_and_weekday() {
+        let d = Date::from_ymd(2025, 12, 30).unwrap();
+        assert_eq!(d.plus_days(2), Date::from_ymd(2026, 1, 1).unwrap());
+        assert_eq!(d.plus_days(-30), Date::from_ymd(2025, 11, 30).unwrap());
+        assert_eq!(Date::from_ymd(2025, 11, 25).unwrap().weekday(), 1); // Tuesday
+        assert_eq!(Date::from_ymd(1970, 1, 1).unwrap().weekday(), 3); // Thursday
+        assert_eq!(Date::from_ymd(2026, 12, 20).unwrap().weekday(), 6); // Sunday
     }
 }
