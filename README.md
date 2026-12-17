@@ -216,6 +216,14 @@ You should see the same output as in Way 1.
 
 Right now orders are only recorded. Buying at a real price, profit and loss, and charges come in the next phases (see the roadmap below).
 
+## Using with Claude Code
+
+This repo includes a [Claude Code](https://claude.com/claude-code) skill at [`.claude/skills/fno-replay-strategy/`](.claude/skills/fno-replay-strategy/SKILL.md). Open the `fno-replay` folder in Claude Code and describe your rule in plain English, for example:
+
+> Buy the 26000 call when NIFTY crosses above 26,000, with a 20% stop-loss and a 30% target. What would it have done on the sample day?
+
+Claude copies [`strategy_template.rs`](crates/fno-replay/examples/strategy_template.rs), writes your rule into it, runs it and explains each order. Your data stays on your computer, but anything Claude reads or prints is sent to Claude, so check your data vendor's licence before using real data.
+
 ## Using your own market data
 
 Your file must be a CSV file with one trading day in it. The first line names the columns:
