@@ -1,0 +1,74 @@
+name: Release
+
+# Creates a tag and a GitHub Release whenever the version in Cargo.toml
+# changes on main. To release: raise `version` under [workspace.package]
+# in Cargo.toml in a pull request and merge it. Nobody tags by hand.
+#
+# Commits only reach main through pull requests that passed CI (see the
+# "Protect main" ruleset), so every release is of tested code.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag and release
+    # Manual runs are allowed, but only ever release main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the tag and the release; nothing else
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read version from Cargo.toml
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "fno-replay") | .version')
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::Could not read a valid version from Cargo.toml (got '$version')"
+            exit 1
+          fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          case "$version" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Create tag and release if this version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "$TAG is already released; nothing to do."
+            exit 0
+          fi
+
+          args=(--repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1; then
+            # The tag exists without a release: release that exact tag.
+            gh release create "$TAG" --verify-tag "${args[@]}"
+          else
+            # Create the tag on the commit that was just pushed to main.
+            gh release create "$TAG" --target "$GITHUB_SHA" "${args[@]}"
+          fi
+          echo "Released $TAG at $GITHUB_SHA"
