@@ -131,5 +131,5 @@ fn fingerprint_is_pinned() {
     let data = common::session(9);
     assert_eq!(data.fingerprint().to_string(), "7b6503f42920ea1d");
     let result = run_csvs(&[common::to_csv(&common::session_rows(9, None))]);
-    assert_eq!(result.fingerprint().to_string(), "b3bb87baf32ccb97");
+    assert_eq!(result.fingerprint().to_string(), "b906744b0ff6c4d0");
 }

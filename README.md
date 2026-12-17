@@ -6,7 +6,7 @@ You give it past market data, your strategy (written in Rust) and starting capit
 
 This is an **engine**, not an app. There is no UI. Other programs build on it.
 
-> **Status: pre-alpha.** Phases 1 and 2 work: loading, validation, replay, the strategy interface, fills (with stop-loss and target), positions and profit/loss. **Charges are not included yet** (Phase 3), so every profit/loss figure is before brokerage, STT and other costs. APIs will change.
+> **Status: pre-alpha.** Phases 1–3 work: loading, validation, replay, the strategy interface, fills (with stop-loss and target), positions, profit/loss and charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) using the rates for each date. The charge rates **have not yet been checked against a real contract note**, so treat them as close estimates for now. APIs will change.
 
 ## Getting started (step by step)
 
@@ -53,9 +53,11 @@ The first run takes a minute while Rust builds everything. At the end you should
 15:30:00  sold 75 x NIFTY 2025-11-25 26000 CE at 108.20 (filled at the option's last price of the day)
 
 Profit/loss before charges: -885.00
-Account: 100000.00 -> 99115.00
+Charges:                    62.57 (brokerage 40.00, exchange 6.00, SEBI 0.02, STT 8.00, stamp 0.27, GST 8.28)
+Profit/loss after charges:  -947.57
+Account: 100000.00 -> 99052.43
 Largest fall from a high:  3195.00
-Fingerprint: 5f6409a08b68c5bc
+Fingerprint: 20fc420d92cc5a07
 ```
 
 What this means:
@@ -64,7 +66,8 @@ What this means:
 - At 09:20 NIFTY went above 26,000. The program saw this at 09:21, when that minute had finished, and placed a buy order.
 - The order filled at **120.00**, the opening price of the next minute. It never fills at a price the strategy could not have got.
 - The option never fell 20% (to 96.00) or rose 30% (to 156.10), so neither the stop-loss nor the target was hit. It was sold at the day's last price, 108.20.
-- (108.20 − 120.00) × 75 = **−885.00**. That is before charges. Real charges would make it a little worse.
+- (108.20 − 120.00) × 75 = **−885.00** before charges.
+- Charges for the two trades come to **62.57**, so you would really have lost **947.57**. The biggest parts are brokerage (₹20 per order), STT (the tax on selling) and GST. See [Charges](#charges) below.
 - "Largest fall from a high" is the biggest drop in the account's value during the day.
 - The fingerprint is a short code for the whole result. The same data always gives the same fingerprint, on any computer.
 
@@ -158,7 +161,7 @@ fn main() {
         ),
     };
 
-    // PART 4: Replay the whole day and show every trade and the profit or loss.
+    // PART 4: Replay the whole day and show every trade, the charges and the profit or loss.
     let result = Replay::new(data).run(&mut strategy);
     for fill in &result.fills {
         println!(
@@ -172,10 +175,9 @@ fn main() {
         );
     }
     let summary = &result.summary;
-    println!(
-        "Profit/loss before charges: {}",
-        summary.realised_pnl + summary.unrealised_pnl
-    );
+    println!("Profit/loss before charges: {}", summary.gross_pnl);
+    println!("Charges: {}", summary.charges);
+    println!("Profit/loss after charges: {}", summary.net_pnl);
 }
 ```
 
@@ -191,13 +193,15 @@ cargo run --example my_strategy
 09:21:00  BUY 75 x NIFTY 2025-11-25 26000 CE at 120.00  (market order filled at the open of the next bar)
 15:30:00  SELL 75 x NIFTY 2025-11-25 26000 CE at 108.20  (filled at the option's last price of the day)
 Profit/loss before charges: -885.00
+Charges: 62.57 (brokerage 40.00, exchange 6.00, SEBI 0.02, STT 8.00, stamp 0.27, GST 8.28)
+Profit/loss after charges: -947.57
 ```
 
 **5. Now change the rule and run it again.** Some easy changes to try:
 
 - Change `26_000` in PART 1 to another level, like `26_020`.
 - Change `75` to buy a different quantity.
-- Change `target_pct(30)` to `target_pct(10)`. The price reaches 132.00 at 09:25, so it sells there with a profit of 900.00.
+- Change `target_pct(30)` to `target_pct(10)`. The price reaches 132.00 at 09:25, so it sells there: 900.00 profit before charges, 834.69 after.
 - Delete the `.stop_loss_pct(20)` and `.target_pct(30)` lines to buy without them.
 - Change `crossed_above` to `crossed_below` to buy when NIFTY falls below the level.
 - Change `OptionKind::Call` in PART 3 to `OptionKind::Put` to use a put option. Your data file must contain that option; if it doesn't, you'll see `order refused: no closed bar for this instrument yet`. The sample file only has the call.
@@ -251,7 +255,7 @@ You should see the same output as in Way 1.
 - **PART 2, the data:** loads one trading day from a CSV file. If the file has mistakes, it tells you the line number and stops.
 - **PART 3, the instruments:** says which index to watch and which option to buy (expiry date, strike price, call or put).
 - If an order can't be placed, the program prints `order refused` and the reason, instead of crashing.
-- **PART 4, the replay:** plays the whole day minute by minute, then prints every trade and the profit or loss.
+- **PART 4, the replay:** plays the whole day minute by minute, then prints every trade, the charges and the profit or loss.
 
 ### How orders are filled
 
@@ -265,9 +269,46 @@ These rules decide the price of every trade. They are strict on purpose, so resu
 - **You can't spend more cash than you have** (₹1,00,000 by default), and you can only sell what you hold.
 - **At 15:30**, orders placed in `on_session_end` fill at the option's last price of the day. Anything still held is valued at that price.
 - **Slippage** (paying a little more, receiving a little less) is off by default. Turn it on with `Replay::with_config`.
-- **Charges are not included yet.** They arrive in Phase 3.
+- **Charges** build up with each trade. They count against the cash you can spend, and are taken from your cash at the end of the day.
 
 Every trade records which of these rules set its price. The full rules are in [`book.rs`](crates/fno-replay/src/book.rs).
+
+### Charges
+
+Every trade pays these, worked out on the premium (price × quantity):
+
+- **Brokerage:** ₹20 per executed order. Change it if your broker charges differently.
+- **STT** (securities transaction tax): on sells only. 0.1% of the premium until 31 March 2026, 0.15% from 1 April 2026.
+- **Exchange transaction charge:** on buys and sells. 0.03503% from 1 October 2024, 0.03553% from 1 March 2026.
+- **SEBI fee:** ₹10 per crore, on buys and sells.
+- **Stamp duty:** 0.003%, on buys only.
+- **GST:** 18% of brokerage + exchange charge + SEBI fee.
+
+The engine picks the rates that applied on the date of your data, back to 1 April 2023. For older dates it says charges are not included rather than guess. STT is rounded to the nearest rupee for the whole day, as on a contract note. Everything else is rounded to the nearest paisa. Options held to expiry are not settled, so STT on exercise isn't charged.
+
+**These rates have not yet been checked against a real contract note.** If your broker's figures are different, you can use your own:
+
+```rust
+use fno_replay::{ChargeModel, ChargeRates, Date, Price, ReplayConfig};
+
+let config = ReplayConfig {
+    charges: ChargeModel::Custom {
+        rates: ChargeRates {
+            effective_from: Date::from_ymd(2026, 4, 1).unwrap(),
+            exchange_ppb: 355_300, // 0.03553% written as parts per billion
+            sebi_ppb: 1_000,       // ₹10 per crore
+            stt_sell_ppb: 1_500_000, // 0.15%
+            stamp_buy_ppb: 30_000, // 0.003%
+            gst_percent: 18,
+        },
+        brokerage_per_order: Price::from_rupees(20),
+    },
+    ..ReplayConfig::default()
+};
+// Then: Replay::with_config(data, config).run(&mut strategy)
+```
+
+To turn charges off, use `charges: ChargeModel::None`. The full rate table and its sources are in [`charges.rs`](crates/fno-replay/src/charges.rs).
 
 ## Using with Claude Code
 
@@ -275,7 +316,7 @@ This repo includes a [Claude Code](https://claude.com/claude-code) skill at [`.c
 
 > Buy the 26000 call when NIFTY crosses above 26,000, with a 20% stop-loss and a 30% target. What would it have made on the sample day?
 
-Claude copies [`strategy_template.rs`](crates/fno-replay/examples/strategy_template.rs), writes your rule into it, runs it and explains each trade and the profit or loss (before charges). Your data stays on your computer, but anything Claude reads or prints is sent to Claude, so check your data vendor's licence before using real data.
+Claude copies [`strategy_template.rs`](crates/fno-replay/examples/strategy_template.rs), writes your rule into it, runs it and explains each trade, the charges and the profit or loss. Your data stays on your computer, but anything Claude reads or prints is sent to Claude, so check your data vendor's licence before using real data.
 
 ## Using your own market data
 
@@ -306,7 +347,7 @@ More details: [CSV format](crates/fno-replay/src/data.rs) and [library docs](cra
 
 - **No look-ahead.** A strategy only sees bars that have closed. This is tested: replacing every bar after time T with random data must not change any decision made before T.
 - **Deterministic.** The same inputs give byte-identical results on every run and every machine. Prices and money are integers (ticks and paise), never floating point.
-- **Nothing hidden.** Every fill records why it happened and which fill rule set its price. Results are also available as JSON with exact money values.
+- **Nothing hidden.** Every fill records why it happened, which fill rule set its price, and its charges. Results are also available as JSON with exact money values and the charge rates used.
 
 ## Roadmap
 
@@ -327,7 +368,11 @@ More details: [CSV format](crates/fno-replay/src/data.rs) and [library docs](cra
 - [x] JSON report for other programs and AI tools
 
 **Phase 3: charges**
-- Exact Indian F&O charges with rates by date (brokerage, STT, exchange charges, SEBI fee, stamp duty, GST), tested against real contract notes
+- [x] Brokerage, STT, exchange charge, SEBI fee, stamp duty and GST on every trade
+- [x] Rates chosen by date (from April 2023), including the October 2024 and April 2026 changes
+- [x] Contract-note rounding; profit/loss before and after charges
+- [x] Your own rates and brokerage, or charges off
+- [ ] Checked against real contract notes
 
 **Phase 4: many days, honestly**
 - Multi-session runs

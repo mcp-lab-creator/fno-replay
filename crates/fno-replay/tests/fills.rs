@@ -1,12 +1,21 @@
 //! Every fill rule, on small hand-made bars where the right answer is known.
+//! Charges are switched off here; `tests/charges.rs` covers them.
 
 use fno_replay::{
-    CancelReason, Context, Date, FillReason, Instrument, OptionKind, OrderError, OrderRequest,
-    OrderStatus, Price, Replay, ReplayConfig, ReplayResult, SessionConfig, SessionLoader, Side,
-    Strategy,
+    CancelReason, ChargeModel, Context, Date, FillReason, Instrument, OptionKind, OrderError,
+    OrderRequest, OrderStatus, Price, Replay, ReplayConfig, ReplayResult, SessionConfig,
+    SessionLoader, Side, Strategy,
 };
 
 const OPEN: u32 = 9 * 60 + 15;
+
+/// These tests check fill prices only; charges have their own tests.
+fn no_charges() -> ReplayConfig {
+    ReplayConfig {
+        charges: ChargeModel::None,
+        ..ReplayConfig::default()
+    }
+}
 
 fn ce() -> Instrument {
     Instrument::option(
@@ -63,7 +72,7 @@ fn run(
     bars: &[(u32, &str, &str, &str, &str)],
     on_bar: impl FnMut(u32, &mut Context<'_>),
 ) -> ReplayResult {
-    run_with(bars, ReplayConfig::default(), on_bar, |_| {})
+    run_with(bars, no_charges(), on_bar, |_| {})
 }
 
 /// Buys at step 1 (clock 09:16, after the 09:15 bar), so the entry fills at
@@ -117,7 +126,7 @@ fn slippage_moves_fills_against_you() {
     ];
     let config = ReplayConfig {
         slippage_ticks: 2,
-        ..ReplayConfig::default()
+        ..no_charges()
     };
     let r = run_with(
         &bars,
@@ -315,7 +324,7 @@ fn not_enough_cash_cancels_the_buy() {
     ];
     let config = ReplayConfig {
         starting_cash: rs("1000"),
-        ..ReplayConfig::default()
+        ..no_charges()
     };
     let r = run_with(
         &bars,
@@ -471,7 +480,7 @@ fn end_of_day_sells_at_the_last_close_and_exits_lapse() {
     // Square off in on_session_end.
     let r = run_with(
         &bars,
-        ReplayConfig::default(),
+        no_charges(),
         buy_at_step_1(OrderRequest::buy(ce(), 75).stop_loss_pct(50)),
         |ctx| {
             let q = ctx.position(&ce()).unwrap().quantity;
@@ -501,7 +510,7 @@ fn stale_option_at_the_close_is_not_filled() {
     ];
     let r = run_with(
         &bars,
-        ReplayConfig::default(),
+        no_charges(),
         buy_at_step_1(OrderRequest::buy(ce(), 75)),
         |ctx| {
             ctx.submit(OrderRequest::sell(ce(), 75)).unwrap();

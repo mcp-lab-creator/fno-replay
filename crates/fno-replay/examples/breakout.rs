@@ -8,7 +8,8 @@
 //! cargo run --example breakout -- --json          # full report as JSON
 //! ```
 //!
-//! P&L is before charges: brokerage, STT and other costs arrive in Phase 3.
+//! Charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST) use the
+//! published rates for the session date; see `src/charges.rs`.
 
 use std::process::ExitCode;
 
@@ -132,10 +133,13 @@ fn main() -> ExitCode {
     }
     let s = &result.summary;
     println!();
-    println!(
-        "Profit/loss before charges: {}",
-        s.realised_pnl + s.unrealised_pnl
-    );
+    println!("Profit/loss before charges: {}", s.gross_pnl);
+    if s.charges_included {
+        println!("Charges:                    {}", s.charges);
+        println!("Profit/loss after charges:  {}", s.net_pnl);
+    } else {
+        println!("Charges: not included (no rate table for this date)");
+    }
     println!("Account: {} -> {}", s.starting_cash, s.ending_equity);
     println!("Largest fall from a high:  {}", s.max_drawdown);
     println!("Fingerprint: {}", result.fingerprint());

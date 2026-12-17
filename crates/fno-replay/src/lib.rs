@@ -4,10 +4,12 @@
 //! session minute by minute. The strategy only ever sees bars that have
 //! already closed.
 //!
-//! **Status: pre-alpha, Phase 2.** Data loading, validation, replay, the
-//! strategy interface, fills (with stop-loss and target), positions, cash and
-//! P&L work. **Charges are not included yet** (Phase 3): all P&L is before
-//! brokerage, STT and other costs. See [`book`] for every fill rule.
+//! **Status: pre-alpha, Phase 3.** Data loading, validation, replay, the
+//! strategy interface, fills (with stop-loss and target), positions, cash,
+//! charges (brokerage, STT, exchange fee, SEBI fee, stamp duty, GST, by date)
+//! and P&L work. See [`book`] for every fill rule and [`charges`] for the
+//! rates. The charge rates have not yet been checked against a real
+//! contract note.
 //!
 //! # Example
 //!
@@ -71,6 +73,7 @@
 
 mod bar;
 pub mod book;
+pub mod charges;
 mod data;
 mod fingerprint;
 mod instrument;
@@ -82,6 +85,7 @@ mod time;
 
 pub use bar::{Bar, SessionConfig};
 pub use book::{Fill, FillReason, Position, ReplayConfig};
+pub use charges::{ChargeModel, ChargeRates, Charges};
 pub use data::{Issue, IssueKind, LoadError, SessionData, SessionLoader, Severity};
 pub use fingerprint::Fingerprint;
 pub use instrument::{Instrument, InstrumentId, OptionKind};

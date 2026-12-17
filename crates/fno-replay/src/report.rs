@@ -20,6 +20,18 @@ impl ReplayResult {
         h.i64(self.config.starting_cash.paise());
         h.u64(u64::from(self.config.slippage_ticks));
         h.u64(u64::from(self.config.max_wait_bars));
+        match self.charge_rates {
+            Some(r) => {
+                h.u64(1);
+                h.i64(i64::from(r.effective_from.days_since_epoch()));
+                for v in [r.exchange_ppb, r.sebi_ppb, r.stt_sell_ppb, r.stamp_buy_ppb] {
+                    h.u64(v);
+                }
+                h.u64(u64::from(r.gst_percent));
+            }
+            None => h.u64(0),
+        }
+        h.i64(self.brokerage_per_order.map_or(-1, |b| b.paise()));
         h.u64(self.orders.len() as u64);
         for o in &self.orders {
             h.u64(o.id.0);
@@ -41,12 +53,20 @@ impl ReplayResult {
             h.i64(f.price.paise());
             h.i64(f.reference_price.paise());
             h.str(f.reason.code());
+            h.i64(f.charges.paise());
         }
         let s = &self.summary;
         for p in [
             s.ending_cash,
             s.realised_pnl,
             s.unrealised_pnl,
+            s.charges.brokerage,
+            s.charges.exchange,
+            s.charges.sebi,
+            s.charges.stt,
+            s.charges.stamp,
+            s.charges.gst,
+            s.net_pnl,
             s.ending_equity,
             s.max_drawdown,
         ] {
@@ -86,12 +106,46 @@ impl ReplayResult {
         );
         end_obj(&mut j);
 
+        key(&mut j, "charge_rates");
+        match self.charge_rates {
+            Some(r) => {
+                j.push('{');
+                kv_str(&mut j, "effective_from", &r.effective_from.to_string());
+                kv_opt_str(
+                    &mut j,
+                    "brokerage_per_order",
+                    self.brokerage_per_order.map(|b| b.to_string()),
+                );
+                kv_str(&mut j, "exchange_pct", &percent_text(r.exchange_ppb));
+                kv_str(&mut j, "sebi_pct", &percent_text(r.sebi_ppb));
+                kv_str(&mut j, "stt_sell_pct", &percent_text(r.stt_sell_ppb));
+                kv_str(&mut j, "stamp_buy_pct", &percent_text(r.stamp_buy_ppb));
+                kv_raw(&mut j, "gst_pct", &r.gst_percent.to_string());
+                end_obj(&mut j);
+            }
+            None => {
+                j.push_str("null,");
+            }
+        }
+
         key(&mut j, "summary");
         j.push('{');
         kv_money(&mut j, "starting_cash", s.starting_cash);
         kv_money(&mut j, "ending_cash", s.ending_cash);
         kv_money(&mut j, "realised_pnl", s.realised_pnl);
         kv_money(&mut j, "unrealised_pnl", s.unrealised_pnl);
+        kv_money(&mut j, "gross_pnl", s.gross_pnl);
+        key(&mut j, "charges");
+        j.push('{');
+        kv_money(&mut j, "brokerage", s.charges.brokerage);
+        kv_money(&mut j, "exchange", s.charges.exchange);
+        kv_money(&mut j, "sebi", s.charges.sebi);
+        kv_money(&mut j, "stt", s.charges.stt);
+        kv_money(&mut j, "stamp", s.charges.stamp);
+        kv_money(&mut j, "gst", s.charges.gst);
+        kv_money(&mut j, "total", s.charges.total());
+        end_obj(&mut j);
+        kv_money(&mut j, "net_pnl", s.net_pnl);
         kv_money(&mut j, "ending_equity", s.ending_equity);
         kv_money(&mut j, "max_drawdown", s.max_drawdown);
         kv_opt_time(&mut j, "max_drawdown_at", s.max_drawdown_at);
@@ -136,6 +190,7 @@ impl ReplayResult {
             kv_money(&mut j, "slippage", f.slippage);
             kv_str(&mut j, "reason", f.reason.code());
             kv_str(&mut j, "explanation", f.reason.explanation());
+            kv_money(&mut j, "charges", f.charges);
             end_obj(&mut j);
         }
         end_arr(&mut j);
@@ -208,6 +263,17 @@ fn status_text(s: &OrderStatus) -> String {
             }
         ),
     }
+}
+
+/// Parts per billion as a percentage, e.g. `355_300` -> `"0.03553"`.
+fn percent_text(ppb: u64) -> String {
+    let whole = ppb / 10_000_000;
+    let frac = ppb % 10_000_000;
+    if frac == 0 {
+        return whole.to_string();
+    }
+    let digits = format!("{frac:07}");
+    format!("{whole}.{}", digits.trim_end_matches('0'))
 }
 
 fn bool_text(b: bool) -> &'static str {
@@ -284,4 +350,19 @@ fn end_arr(j: &mut String) {
     }
     j.push(']');
     j.push(',');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percent_text;
+
+    #[test]
+    fn percent_text_is_exact() {
+        assert_eq!(percent_text(355_300), "0.03553");
+        assert_eq!(percent_text(1_000_000), "0.1");
+        assert_eq!(percent_text(1_500_000), "0.15");
+        assert_eq!(percent_text(30_000), "0.003");
+        assert_eq!(percent_text(1_000), "0.0001");
+        assert_eq!(percent_text(10_000_000), "1");
+    }
 }
