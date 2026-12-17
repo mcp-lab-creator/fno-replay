@@ -10,13 +10,14 @@
 //! CI compiles this file, so it always matches the current API.
 
 use fno_replay::{
-    Context, Date, Instrument, OptionKind, OrderRequest, Price, Replay, SessionConfig,
-    SessionLoader, Strategy,
+    Context, Date, Instrument, OptionKind, OrderRequest, Price, Replay, ReplayConfig,
+    SessionConfig, SessionLoader, Strategy,
 };
 
 // PART 1: Your trading rules.
 // EDIT: describe the rule in one line, then change `on_bar` to match.
 // Rule: when NIFTY goes above 26,000, buy 75 units of the 26000 call option. Only once.
+// Sell by itself at a 20% stop-loss or a 30% target. Sell what is left at the close.
 struct MyStrategy {
     nifty: Instrument,  // what we watch
     option: Instrument, // what we buy
@@ -30,16 +31,29 @@ impl Strategy for MyStrategy {
         let no_orders_yet = ctx.orders().is_empty();
 
         if nifty_crossed_26000 && no_orders_yet {
-            match ctx.submit(OrderRequest::buy(self.option.clone(), 75)) {
-                Ok(_) => println!("{}  bought 75 x {}", ctx.now(), self.option),
+            // A buy fills at the open of the NEXT minute, not at the price seen now.
+            // Stop-loss/target are optional; remove those two lines to buy without them.
+            let order = OrderRequest::buy(self.option.clone(), 75)
+                .stop_loss_pct(20)
+                .target_pct(30);
+            match ctx.submit(order) {
+                Ok(id) => println!(
+                    "{}  order #{} placed: buy 75 x {}",
+                    ctx.now(),
+                    id.0,
+                    self.option
+                ),
                 Err(problem) => println!("{}  order refused: {problem}", ctx.now()),
             }
         }
     }
 
     // Optional: runs once at 15:30, after the last minute.
+    // Orders placed here fill at the option's last price of the day.
     fn on_session_end(&mut self, ctx: &mut Context<'_>) {
-        println!("{}  session ended", ctx.now());
+        if let Some(units) = ctx.position(&self.option).map(|p| p.quantity) {
+            let _ = ctx.submit(OrderRequest::sell(self.option.clone(), units));
+        }
     }
 }
 
@@ -82,21 +96,44 @@ fn main() {
     };
 
     // PART 4: Replay the whole day and show the result.
-    let result = Replay::new(data).run(&mut strategy);
-    println!(
-        "Finished: {} steps, {} order(s), fingerprint {}",
-        result.steps,
-        result.orders.len(),
-        result.fingerprint()
-    );
-    for order in &result.orders {
+    // EDIT (optional): starting cash and slippage (ticks of 0.05 against you per fill).
+    let config = ReplayConfig {
+        starting_cash: Price::from_rupees(100_000),
+        slippage_ticks: 0,
+        ..ReplayConfig::default()
+    };
+    let result = Replay::with_config(data, config).run(&mut strategy);
+
+    println!();
+    println!("Trades:");
+    for fill in &result.fills {
         println!(
-            "  #{} {} {} {} x {}",
-            order.id.0,
-            order.submitted_at.time_of_day(),
-            order.side,
-            order.quantity,
-            order.instrument
+            "  {}  {} {} x {} at {}  ({})",
+            fill.time.time_of_day(),
+            fill.side,
+            fill.quantity,
+            fill.instrument,
+            fill.price,
+            fill.reason
         );
     }
+    for order in &result.orders {
+        if let fno_replay::OrderStatus::Cancelled(why) = &order.status {
+            println!("  order #{} cancelled: {why}", order.id.0);
+        }
+    }
+    let s = &result.summary;
+    println!();
+    println!(
+        "Profit/loss before charges: {}",
+        s.realised_pnl + s.unrealised_pnl
+    );
+    println!(
+        "  realised (sold): {}   unrealised (still held): {}",
+        s.realised_pnl, s.unrealised_pnl
+    );
+    println!("Account: {} -> {}", s.starting_cash, s.ending_equity);
+    println!("Largest fall from a high: {}", s.max_drawdown);
+    println!("Fingerprint: {}", result.fingerprint());
+    // For other programs or AI tools: println!("{}", result.to_json());
 }

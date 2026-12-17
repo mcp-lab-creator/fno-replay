@@ -6,7 +6,7 @@ You give it past market data, your strategy (written in Rust) and starting capit
 
 This is an **engine**, not an app. There is no UI. Other programs build on it.
 
-> **Status: pre-alpha.** Phase 1 (core replay) works: loading, validation, replay and the strategy interface. Orders are recorded but not yet filled. APIs will change.
+> **Status: pre-alpha.** Phases 1 and 2 work: loading, validation, replay, the strategy interface, fills (with stop-loss and target), positions and profit/loss. **Charges are not included yet** (Phase 3), so every profit/loss figure is before brokerage, STT and other costs. APIs will change.
 
 ## Getting started (step by step)
 
@@ -48,17 +48,27 @@ cargo run --example breakout
 The first run takes a minute while Rust builds everything. At the end you should see:
 
 ```text
-09:21:00  NIFTY bar 09:20:00 closed at 26004.00 (above 26000.00): buying 75 x NIFTY 2025-11-25 26000 CE
-          order #1 recorded
+09:21:00  NIFTY bar 09:20:00 closed at 26004.00 (above 26000.00): buying 75 x NIFTY 2025-11-25 26000 CE with 20% stop-loss, 30% target
+09:21:00  bought 75 x NIFTY 2025-11-25 26000 CE at 120.00 (market order filled at the open of the next bar)
+15:30:00  sold 75 x NIFTY 2025-11-25 26000 CE at 108.20 (filled at the option's last price of the day)
 
-Replayed 375 steps; 1 order(s); fingerprint 813041ce87195ca5
+Profit/loss before charges: -885.00
+Account: 100000.00 -> 99115.00
+Largest fall from a high:  3195.00
+Fingerprint: 5f6409a08b68c5bc
 ```
 
 What this means:
 
 - The program replayed one full trading day (375 minutes) from a sample data file. The prices in it are made up.
-- At 09:20 NIFTY went above 26,000. The program saw this at 09:21, when that minute had finished, and bought the option.
+- At 09:20 NIFTY went above 26,000. The program saw this at 09:21, when that minute had finished, and placed a buy order.
+- The order filled at **120.00**, the opening price of the next minute. It never fills at a price the strategy could not have got.
+- The option never fell 20% (to 96.00) or rose 30% (to 156.10), so neither the stop-loss nor the target was hit. It was sold at the day's last price, 108.20.
+- (108.20 − 120.00) × 75 = **−885.00**. That is before charges. Real charges would make it a little worse.
+- "Largest fall from a high" is the biggest drop in the account's value during the day.
 - The fingerprint is a short code for the whole result. The same data always gives the same fingerprint, on any computer.
+
+To get the whole result as JSON (for other programs or AI tools), run `cargo run --example breakout -- --json`.
 
 ## Write your own strategy
 
@@ -91,6 +101,8 @@ use fno_replay::{
 
 // PART 1: Your trading rules.
 // Rule: when NIFTY goes above 26,000, buy 75 units of the 26000 call option. Only once.
+// Sell by itself if the price falls 20% (stop-loss) or rises 30% (target).
+// Sell whatever is still held at the end of the day.
 struct MyStrategy {
     nifty: Instrument,  // what we watch
     option: Instrument, // what we buy
@@ -103,10 +115,19 @@ impl Strategy for MyStrategy {
         let no_orders_yet = ctx.orders().is_empty();
 
         if nifty_crossed_26000 && no_orders_yet {
-            match ctx.submit(OrderRequest::buy(self.option.clone(), 75)) {
-                Ok(_) => println!("{}  bought 75 x {}", ctx.now(), self.option),
-                Err(problem) => println!("{}  order refused: {problem}", ctx.now()),
+            let order = OrderRequest::buy(self.option.clone(), 75)
+                .stop_loss_pct(20)
+                .target_pct(30);
+            if let Err(problem) = ctx.submit(order) {
+                println!("{}  order refused: {problem}", ctx.now());
             }
+        }
+    }
+
+    // This runs once at 15:30, after the last minute.
+    fn on_session_end(&mut self, ctx: &mut Context<'_>) {
+        if let Some(units) = ctx.position(&self.option).map(|p| p.quantity) {
+            let _ = ctx.submit(OrderRequest::sell(self.option.clone(), units));
         }
     }
 }
@@ -137,9 +158,24 @@ fn main() {
         ),
     };
 
-    // PART 4: Replay the whole day and show the result.
+    // PART 4: Replay the whole day and show every trade and the profit or loss.
     let result = Replay::new(data).run(&mut strategy);
-    println!("Finished. Orders placed: {}", result.orders.len());
+    for fill in &result.fills {
+        println!(
+            "{}  {} {} x {} at {}  ({})",
+            fill.time.time_of_day(),
+            fill.side,
+            fill.quantity,
+            fill.instrument,
+            fill.price,
+            fill.reason
+        );
+    }
+    let summary = &result.summary;
+    println!(
+        "Profit/loss before charges: {}",
+        summary.realised_pnl + summary.unrealised_pnl
+    );
 }
 ```
 
@@ -152,14 +188,17 @@ cargo run --example my_strategy
 **4. You should see:**
 
 ```text
-2025-11-24 09:21:00  bought 75 x NIFTY 2025-11-25 26000 CE
-Finished. Orders placed: 1
+09:21:00  BUY 75 x NIFTY 2025-11-25 26000 CE at 120.00  (market order filled at the open of the next bar)
+15:30:00  SELL 75 x NIFTY 2025-11-25 26000 CE at 108.20  (filled at the option's last price of the day)
+Profit/loss before charges: -885.00
 ```
 
 **5. Now change the rule and run it again.** Some easy changes to try:
 
 - Change `26_000` in PART 1 to another level, like `26_020`.
 - Change `75` to buy a different quantity.
+- Change `target_pct(30)` to `target_pct(10)`. The price reaches 132.00 at 09:25, so it sells there with a profit of 900.00.
+- Delete the `.stop_loss_pct(20)` and `.target_pct(30)` lines to buy without them.
 - Change `crossed_above` to `crossed_below` to buy when NIFTY falls below the level.
 - Change `OptionKind::Call` in PART 3 to `OptionKind::Put` to use a put option. Your data file must contain that option; if it doesn't, you'll see `order refused: no closed bar for this instrument yet`. The sample file only has the call.
 
@@ -208,21 +247,35 @@ You should see the same output as in Way 1.
 
 ### What each part of the code does
 
-- **PART 1, your rules:** `on_bar` runs once every minute, right after that minute ends. It can only see what has already happened, never the future. If your rule is true, it places an order.
+- **PART 1, your rules:** `on_bar` runs once every minute, right after that minute ends. It can only see what has already happened, never the future. If your rule is true, it places an order. `on_session_end` runs once at 15:30; here it sells anything still held.
 - **PART 2, the data:** loads one trading day from a CSV file. If the file has mistakes, it tells you the line number and stops.
 - **PART 3, the instruments:** says which index to watch and which option to buy (expiry date, strike price, call or put).
 - If an order can't be placed, the program prints `order refused` and the reason, instead of crashing.
-- **PART 4, the replay:** plays the whole day minute by minute and prints how many orders were placed.
+- **PART 4, the replay:** plays the whole day minute by minute, then prints every trade and the profit or loss.
 
-Right now orders are only recorded. Buying at a real price, profit and loss, and charges come in the next phases (see the roadmap below).
+### How orders are filled
+
+These rules decide the price of every trade. They are strict on purpose, so results are not better than real life.
+
+- **A buy or sell fills at the opening price of the next minute**, never at the price the strategy just saw.
+- **Stop-loss and target** are measured from the price you actually paid. A 20% stop-loss on 120.05 is 96.00 (rounded down to a valid price); a 30% target is 156.10 (rounded up).
+- **If the price jumps past your stop-loss** (opens below it), you sell at that worse opening price, not at the stop.
+- **If the stop-loss and the target are both hit in the same minute**, we can't know which came first, so the stop-loss is assumed to come first.
+- **If an option doesn't trade for 5 minutes** after your order, the order is cancelled. An old price is never used.
+- **You can't spend more cash than you have** (₹1,00,000 by default), and you can only sell what you hold.
+- **At 15:30**, orders placed in `on_session_end` fill at the option's last price of the day. Anything still held is valued at that price.
+- **Slippage** (paying a little more, receiving a little less) is off by default. Turn it on with `Replay::with_config`.
+- **Charges are not included yet.** They arrive in Phase 3.
+
+Every trade records which of these rules set its price. The full rules are in [`book.rs`](crates/fno-replay/src/book.rs).
 
 ## Using with Claude Code
 
 This repo includes a [Claude Code](https://claude.com/claude-code) skill at [`.claude/skills/fno-replay-strategy/`](.claude/skills/fno-replay-strategy/SKILL.md). Open the `fno-replay` folder in Claude Code and describe your rule in plain English, for example:
 
-> Buy the 26000 call when NIFTY crosses above 26,000, with a 20% stop-loss and a 30% target. What would it have done on the sample day?
+> Buy the 26000 call when NIFTY crosses above 26,000, with a 20% stop-loss and a 30% target. What would it have made on the sample day?
 
-Claude copies [`strategy_template.rs`](crates/fno-replay/examples/strategy_template.rs), writes your rule into it, runs it and explains each order. Your data stays on your computer, but anything Claude reads or prints is sent to Claude, so check your data vendor's licence before using real data.
+Claude copies [`strategy_template.rs`](crates/fno-replay/examples/strategy_template.rs), writes your rule into it, runs it and explains each trade and the profit or loss (before charges). Your data stays on your computer, but anything Claude reads or prints is sent to Claude, so check your data vendor's licence before using real data.
 
 ## Using your own market data
 
@@ -253,7 +306,7 @@ More details: [CSV format](crates/fno-replay/src/data.rs) and [library docs](cra
 
 - **No look-ahead.** A strategy only sees bars that have closed. This is tested: replacing every bar after time T with random data must not change any decision made before T.
 - **Deterministic.** The same inputs give byte-identical results on every run and every machine. Prices and money are integers (ticks and paise), never floating point.
-- **Nothing hidden** (from Phase 2). Every fill will record why it happened and which fill rule was applied.
+- **Nothing hidden.** Every fill records why it happened and which fill rule set its price. Results are also available as JSON with exact money values.
 
 ## Roadmap
 
@@ -265,10 +318,20 @@ More details: [CSV format](crates/fno-replay/src/data.rs) and [library docs](cra
 - [x] Prevent future-data leakage (with tests)
 - [x] Deterministic results (with tests)
 
-**Later phases**
-- Order simulation and documented fill models (next-bar open, pessimistic intrabar, gap-through stops, stale-price rejection)
+**Phase 2: fills, positions and reports**
+- [x] Orders fill at the next bar's open, with optional slippage
+- [x] Stop-loss and target, with pessimistic same-bar and gap rules
+- [x] Cancel orders for options that stop trading (no stale prices)
+- [x] Cash, positions, profit/loss (realised and unrealised) and largest drawdown
+- [x] Every fill records why it happened
+- [x] JSON report for other programs and AI tools
+
+**Phase 3: charges**
 - Exact Indian F&O charges with rates by date (brokerage, STT, exchange charges, SEBI fee, stamp duty, GST), tested against real contract notes
-- Virtual account, session reports, multi-session runs
+
+**Phase 4: many days, honestly**
+- Multi-session runs
+- Held-out test days the strategy is not tuned on, and a count of how many versions were tried, so a lucky result is not mistaken for a good strategy
 - Contract metadata by date (lot sizes, expiries, holidays)
 
 **Out of scope for v1:** option selling and margin (SPAN), live data, broker connectivity, a strategy language, any UI.

@@ -54,6 +54,78 @@ impl Price {
         tick.0 == 0 || self.0 % tick.0 == 0
     }
 
+    /// Rounds down to a multiple of `tick` (towards minus infinity).
+    pub fn round_down_to(self, tick: Price) -> Price {
+        if tick.0 <= 0 {
+            return self;
+        }
+        Price(self.0.div_euclid(tick.0) * tick.0)
+    }
+
+    /// Rounds up to a multiple of `tick` (towards plus infinity).
+    pub fn round_up_to(self, tick: Price) -> Price {
+        if tick.0 <= 0 {
+            return self;
+        }
+        let down = self.round_down_to(tick);
+        if down == self {
+            self
+        } else {
+            Price(down.0 + tick.0)
+        }
+    }
+
+    /// This price times a quantity: the value of `quantity` units.
+    pub fn times(self, quantity: u32) -> Price {
+        Price(self.0 * i64::from(quantity))
+    }
+
+    /// `percent` per cent of this price, rounded down to whole paise.
+    /// `percent` is in whole per cent, so `percent_floor(80)` is 80%.
+    pub fn percent_floor(self, percent: u32) -> Price {
+        Price((self.0 * i64::from(percent)).div_euclid(100))
+    }
+
+    /// `percent` per cent of this price, rounded up to whole paise.
+    pub fn percent_ceil(self, percent: u32) -> Price {
+        let n = self.0 * i64::from(percent);
+        Price(n.div_euclid(100) + i64::from(n.rem_euclid(100) != 0))
+    }
+}
+
+impl std::ops::Add for Price {
+    type Output = Price;
+    fn add(self, rhs: Price) -> Price {
+        Price(self.0 + rhs.0)
+    }
+}
+
+impl std::ops::Sub for Price {
+    type Output = Price;
+    fn sub(self, rhs: Price) -> Price {
+        Price(self.0 - rhs.0)
+    }
+}
+
+impl std::ops::AddAssign for Price {
+    fn add_assign(&mut self, rhs: Price) {
+        self.0 += rhs.0;
+    }
+}
+
+impl std::ops::SubAssign for Price {
+    fn sub_assign(&mut self, rhs: Price) {
+        self.0 -= rhs.0;
+    }
+}
+
+impl std::iter::Sum for Price {
+    fn sum<I: Iterator<Item = Price>>(iter: I) -> Price {
+        Price(iter.map(|p| p.0).sum())
+    }
+}
+
+impl Price {
     /// Parses a decimal rupee amount such as `120`, `120.5` or `120.05`.
     ///
     /// Trailing zeros beyond two decimals are accepted (`120.0500`); any other
@@ -150,5 +222,34 @@ mod tests {
         let tick = Price::from_paise(5);
         assert!(Price::from_paise(12_005).is_multiple_of(tick));
         assert!(!Price::from_paise(12_003).is_multiple_of(tick));
+    }
+
+    #[test]
+    fn rounding_and_percent() {
+        let tick = Price::from_paise(5);
+        assert_eq!(
+            Price::from_paise(9_603).round_down_to(tick),
+            Price::from_paise(9_600)
+        );
+        assert_eq!(
+            Price::from_paise(9_603).round_up_to(tick),
+            Price::from_paise(9_605)
+        );
+        assert_eq!(
+            Price::from_paise(9_600).round_up_to(tick),
+            Price::from_paise(9_600)
+        );
+        let entry = Price::from_paise(12_005); // 120.05
+        assert_eq!(entry.percent_floor(80), Price::from_paise(9_604)); // 96.04
+        assert_eq!(entry.percent_ceil(130), Price::from_paise(15_607)); // 156.065 -> 156.07
+        assert_eq!(
+            Price::from_paise(12_000).percent_ceil(130),
+            Price::from_paise(15_600)
+        );
+        assert_eq!(Price::from_rupees(120).times(75), Price::from_rupees(9_000));
+        assert_eq!(
+            Price::from_rupees(3) - Price::from_rupees(5),
+            Price::from_rupees(-2)
+        );
     }
 }
